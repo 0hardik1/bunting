@@ -1,0 +1,78 @@
+# Builds Bunting.app for Apple silicon and Intel Macs and packs it into a DMG.
+#
+# Push a tag such as v0.2.0 to publish a GitHub release with the DMG.
+# Run the workflow by hand (Actions > Release > Run workflow) to get the DMG as
+# a workflow artifact, without a release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  dmg:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install the Wails CLI
+        run: |
+          wails_version="$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)"
+          go install "github.com/wailsapp/wails/v2/cmd/wails@${wails_version}"
+
+      - name: Set the version
+        id: version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="0.0.0-dev.${GITHUB_SHA::7}"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          # Info.plist gets the version from wails.json.
+          jq --arg v "$version" '.info.productVersion = $v' wails.json > wails.json.new
+          mv wails.json.new wails.json
+
+      - name: Build the app
+        run: >
+          wails build -clean -platform darwin/universal -trimpath
+          -ldflags "-s -w -X main.version=${{ steps.version.outputs.version }}"
+
+      - name: Make the DMG
+        run: |
+          dmg="Bunting-${{ steps.version.outputs.version }}.dmg"
+          scripts/make-dmg.sh build/bin/Bunting.app "build/bin/${dmg}"
+          cd build/bin
+          shasum -a 256 "$dmg" > "${dmg}.sha256"
+          lipo -archs Bunting.app/Contents/MacOS/Bunting
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bunting-${{ steps.version.outputs.version }}
+          path: |
+            build/bin/*.dmg
+            build/bin/*.dmg.sha256
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME"
+          build/bin/*.dmg build/bin/*.dmg.sha256
+          --title "Bunting ${{ steps.version.outputs.version }}"
+          --generate-notes

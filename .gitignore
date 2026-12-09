@@ -1,0 +1,16 @@
+# Build output
+build/bin
+frontend/dist
+frontend/wailsjs
+frontend/package.json.md5
+*.dmg
+
+# Dependencies
+node_modules
+
+# Local files
+.tmp
+.DS_Store
+
+# Binary from "go build"
+/bunting

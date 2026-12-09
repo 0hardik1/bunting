@@ -1,0 +1,171 @@
+<p align="center">
+  <img src="build/appicon.png" width="112" alt="Bunting icon: a yellow and blue signal flag">
+</p>
+
+<h1 align="center">Bunting</h1>
+
+<p align="center">A small, fast, read-only Kubernetes explorer for macOS.</p>
+
+---
+
+I made Bunting for myself. I work with many clusters, and I wanted a quick way to switch between them, look around, and read logs and events without a heavy app. It does what I need, so I am sharing it. Feel free to use it, change it, and share it.
+
+Bunting shows its interface in the WebKit web view of macOS (through [Wails](https://wails.io)). It does not include a browser engine, so it starts fast and uses little memory.
+
+Bunting is **read-only**. It lists, watches and reads objects and logs. It does not create, change or delete anything in your clusters, and it does not write to your kubeconfig files.
+
+## Install
+
+1. Download the latest `Bunting-<version>.dmg` from [Releases](https://github.com/0hardik1/bunting/releases/latest).
+2. Open the DMG and drag **Bunting** to **Applications**.
+3. Open Bunting from Applications.
+
+The app works on macOS 13 or later, on Apple silicon and Intel Macs.
+
+### First start
+
+Bunting is not notarized by Apple (notarization needs a paid developer account). Thus macOS blocks it the first time. To allow it, do one of these:
+
+- Open Bunting once and close the warning. Then go to **System Settings > Privacy & Security**, find the message about Bunting, and click **Open Anyway**.
+- Or run this command in Terminal:
+
+  ```sh
+  xattr -dr com.apple.quarantine /Applications/Bunting.app
+  ```
+
+You do this only one time. Updates that you download later need the same step.
+
+### Requirements
+
+- A kubeconfig file. Bunting uses `KUBECONFIG` from your login shell, or `~/.kube/config`. You can add more files in Settings.
+- For EKS, GKE or AKS: the exec plugin of the cluster (`aws`, `gke-gcloud-auth-plugin`, `kubelogin`) must be on the `PATH` of your login shell. Bunting reads the environment of your login shell at startup, because apps that you open from the Dock do not get it.
+
+## What it does
+
+### Contexts
+
+- The start screen shows all contexts from your kubeconfig files. There is no login.
+- Bunting checks each cluster with an anonymous request to `/version`. This request uses no credentials, so no exec plugin runs and no browser login opens. The list shows the version and the latency, or "Not running" or "Unreachable".
+- Each context gets a signal flag, made from its name. You can change the flag, set a display name, add tags, and mark a context as production. A production context shows a red mark and a striped band at the top of the window.
+- Recent contexts stay in the rail on the left, in a fixed order. Each context remembers its last page.
+
+### Resources
+
+- Lists for all resource kinds, including custom resources. The columns come from the API server, so they are the same as the columns of `kubectl get`.
+- Lists update live through watches. Large lists use virtual scrolling.
+- Filter a list by text or by labels (`app=web`, `tier!=db`), sort by a column, and pick a namespace.
+- **Health** shows nodes, pods and workloads that are not ready, and the warnings of the last hour.
+- **Capacity** shows the requests and limits of each node, and the live usage if metrics-server is installed.
+
+### Object pages
+
+- **Overview**: a view for each kind. Some examples:
+  - Pods: container state, last termination with an explanation of the exit code, probes, mounts and security settings.
+  - Deployments, StatefulSets, DaemonSets, Jobs and CronJobs: replicas, strategy, owned ReplicaSets or Jobs, and their pods.
+  - Services and Ingresses: ports, rules and the pods behind them.
+  - NetworkPolicies: the rules as plain sentences.
+  - Roles and bindings: who has a role, and what a service account can do.
+- **YAML**: syntax colors, line numbers, indent guides and find. Secret values stay hidden until you click **Show values**.
+- **Events**: the events of the object, live.
+- **Logs** (pods): see the next section.
+
+### Logs
+
+- Follow the logs of one container or all containers of a pod. Show the logs of the previous container after a crash.
+- Formatted mode reads JSON logs (zap, logrus, pino, slog, ECS), logfmt, klog, zerolog and zap console output, and HTTP access logs. It shows the level, the message and the fields. Click a JSON line to see all its fields.
+- Filter by text or by a regular expression (`/timeout|refused/`). Show only warnings and errors.
+- Save the logs to a file.
+
+### Keyboard shortcuts
+
+| Keys | Action |
+| --- | --- |
+| `⌘K` | Search objects, kinds, contexts and actions. Type a short name first to search one kind, for example `po nginx` or `svc api`. |
+| `⌘E` | Switch context |
+| `⌘1` … `⌘9` | Open a recent context |
+| `⌘0` | Show all contexts |
+| `⌘[` / `⌘]` | Back and forward |
+| `/` | Filter the list |
+| `↑` `↓` `↵` | Move in a list and open |
+| `⌘F` | Find in YAML |
+| `⌘,` | Settings |
+
+## Build from source
+
+You need:
+
+- macOS 13 or later
+- Go 1.26 or later
+- Node.js 22 or later
+- Xcode command line tools (`xcode-select --install`)
+- The Wails CLI v2
+
+```sh
+git clone https://github.com/0hardik1/bunting.git
+cd bunting
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.2
+wails build
+open build/bin/Bunting.app
+```
+
+To work on the app with live reload, run `wails dev`. It uses the same path as `wails build` (`build/bin/Bunting.app`), so stop `wails dev` before you run `wails build`.
+
+To make a DMG from a build:
+
+```sh
+scripts/make-dmg.sh build/bin/Bunting.app build/bin/Bunting.dmg
+```
+
+### Tests
+
+```sh
+go test ./...
+npm --prefix frontend run check
+```
+
+The integration tests connect to a real cluster. They run only when you set `BUNTING_IT` to a context name:
+
+```sh
+BUNTING_IT=docker-desktop go test -run Integration -v .
+```
+
+## Releases
+
+The [Release workflow](.github/workflows/release.yml) builds a universal app (Apple silicon and Intel), packs it into a DMG, and attaches the DMG and its SHA-256 checksum to a GitHub release. To publish a new version, push a tag:
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+To get a DMG without a release, run the workflow by hand (**Actions > Release > Run workflow**). The DMG is then a workflow artifact.
+
+## How it works
+
+- Bunting reads kubeconfig files with client-go. It never writes to them.
+- Lists use the `Table` format of the API server. Watches send changes to the window in batches every 120 ms.
+- Settings are in `~/Library/Application Support/Bunting/settings.json`.
+
+| Path | Contents |
+| --- | --- |
+| `main.go`, `app.go` | Window, menus, app lifecycle |
+| `contexts.go` | Kubeconfig contexts, provider detection, the anonymous probe |
+| `cluster.go` | Connections, API discovery, sidebar sections |
+| `tables.go` | Lists, watches, YAML, secret masking |
+| `logs.go` | Log streams, save to file |
+| `summary.go` | Capacity summary, search index |
+| `settings.go`, `env.go` | Settings file, login shell environment |
+| `frontend/src/views` | Start screen, rail, sidebar, health, capacity, list and object pages |
+| `frontend/src/components` | Search, context switcher, YAML view, log view, dialogs, overviews for each kind (`detail/`) |
+| `frontend/src/lib` | State, API calls, live tables, log parser, YAML colors, flags |
+
+## Not included
+
+- Commands that change the cluster: edit, delete, scale, restart, exec into a container, port forwarding
+- A topology map of namespaces and workloads
+- Helm releases
+- Builds for Windows and Linux
+
+## License
+
+[MIT](LICENSE)
