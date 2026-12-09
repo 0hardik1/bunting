@@ -161,6 +161,10 @@ The integration tests connect to a real cluster. They run only when you set `BUN
 BUNTING_IT=docker-desktop go test -run Integration -v .
 ```
 
+### Pull requests
+
+The `main` branch accepts changes only through pull requests. The [CI workflow](.github/workflows/ci.yml) runs the type check, the frontend build, `gofmt`, `go vet` and the Go tests on each pull request, and a pull request can merge only when they pass. Pull requests merge with squash or rebase, so the history of `main` stays linear.
+
 ## Releases
 
 The [Release workflow](.github/workflows/release.yml) builds a universal app (Apple silicon and Intel), packs it into a DMG, and attaches the DMG and its SHA-256 checksum to a GitHub release. To publish a new version, push a tag:
