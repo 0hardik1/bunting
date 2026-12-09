@@ -1,0 +1,84 @@
+# Checks each pull request and each push to main. The ruleset of main
+# requires the "check" job to pass before a pull request can merge.
+#
+# The job runs on Linux because Linux runners start faster than macOS
+# runners. The Release workflow builds the macOS app itself.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # Wails compiles against GTK and WebKitGTK on Linux. Ubuntu 24.04 has
+      # only WebKitGTK 4.1, which needs the webkit2_41 build tag.
+      - name: Install the Linux libraries for Wails
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - name: Install the Wails CLI
+        run: |
+          wails_version="$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v2)"
+          go install "github.com/wailsapp/wails/v2/cmd/wails@${wails_version}"
+
+      # main.go embeds frontend/dist, and the frontend imports the generated
+      # bindings in frontend/wailsjs. A placeholder file lets the Go code
+      # compile before the frontend is built.
+      - name: Generate the frontend bindings
+        run: |
+          mkdir -p frontend/dist
+          touch frontend/dist/.keep
+          wails generate module -tags webkit2_41
+
+      - name: Install the frontend packages
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Check the frontend types
+        working-directory: frontend
+        run: npm run check
+
+      - name: Build the frontend
+        working-directory: frontend
+        run: npm run build
+
+      - name: Check the Go formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "Run gofmt on these files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Go vet
+        run: go vet -tags webkit2_41 ./...
+
+      - name: Go test
+        run: go test -tags webkit2_41 ./...
