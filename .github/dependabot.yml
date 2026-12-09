@@ -1,0 +1,47 @@
+# Dependabot opens pull requests for new versions once a week. CI must pass
+# before they can merge, like any other pull request.
+#
+# Minor and patch updates come grouped in one pull request for each
+# ecosystem. Major updates come one by one, because they can break things.
+# The cooldown waits 7 days after a release before it proposes it, so that
+# a bad or compromised release has time to be found. Security updates do not
+# wait.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      # client-go, api and apimachinery must stay on the same version.
+      kubernetes:
+        patterns: ["k8s.io/*", "sigs.k8s.io/*"]
+      go:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      frontend:
+        update-types: [minor, patch]
+
+  # The workflows use major tags such as @v5, so every update here is a new
+  # major version. They come in one pull request. The Release workflow builds
+  # the DMG on pull requests that change it, so a bad update shows before the
+  # next release.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      github-actions:
+        patterns: ["*"]

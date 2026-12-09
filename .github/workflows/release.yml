@@ -2,12 +2,17 @@
 #
 # Push a tag such as v0.2.0 to publish a GitHub release with the DMG.
 # Run the workflow by hand (Actions > Release > Run workflow) to get the DMG as
-# a workflow artifact, without a release.
+# a workflow artifact, without a release. A pull request that changes this
+# workflow or the DMG script also builds the DMG, but publishes nothing.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/make-dmg.sh
   workflow_dispatch:
 
 permissions:
