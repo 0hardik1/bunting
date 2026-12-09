@@ -18,11 +18,22 @@ const ERR = new Set([
 
 const STATUS_COLUMNS = new Set(['status', 'phase', 'state', 'type', 'reason', 'ready', 'available', 'synced', 'health'])
 
-export function toneFor(column: string, value: unknown): Tone {
+// A finished pod (Completed, Succeeded) has no ready containers by design.
+// Only rows with a Ready column are affected: a finished Job stays green.
+const DONE = new Set(['completed', 'succeeded'])
+
+export function isDone(columns: { name: string }[], cells: unknown[]): boolean {
+  if (!columns.some((c) => c.name.toLowerCase() === 'ready')) return false
+  const i = columns.findIndex((c) => c.name.toLowerCase() === 'status')
+  return i >= 0 && DONE.has(String(cells[i] ?? '').trim().toLowerCase())
+}
+
+export function toneFor(column: string, value: unknown, done = false): Tone {
   const col = column.toLowerCase()
   const v = String(value ?? '').trim()
   if (!v) return ''
   if (v === '<none>' || v === '<unknown>' || v === '<pending>') return 'muted'
+  if (done && col === 'ready') return 'muted'
   if (col === 'ready' || col === 'available' || col === 'up-to-date') {
     const m = /^(\d+)\/(\d+)$/.exec(v)
     if (m) {
@@ -53,6 +64,7 @@ export function toneFor(column: string, value: unknown): Tone {
 
 // Health of a whole row, used for the dot in the first column.
 export function rowTone(columns: { name: string }[], cells: unknown[]): Tone {
+  if (isDone(columns, cells)) return 'muted'
   let tone: Tone = ''
   for (let i = 0; i < columns.length; i++) {
     const t = toneFor(columns[i].name, cells[i])

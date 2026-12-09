@@ -7,7 +7,7 @@
   import { acquire, release, type LiveTable } from '../lib/livetable.svelte'
   import { KIND_DOCS } from '../lib/kinddocs'
   import { age, cellText } from '../lib/format'
-  import { rowTone, toneFor } from '../lib/status'
+  import { isDone, rowTone, toneFor } from '../lib/status'
   import { app } from '../lib/state.svelte'
   import type { ClusterInfo, ClusterRoute, Row } from '../lib/types'
 
@@ -266,6 +266,7 @@
       {/snippet}
       {#snippet row(r: Row, i: number)}
         {@const tone = table ? rowTone(table.columns, r.cells) : ''}
+        {@const done = table ? isDone(table.columns, r.cells) : false}
         <div
           class="tr"
           class:sel={i === sel}
@@ -287,7 +288,7 @@
               <span class="td right num muted" title={r.created}>{age(r.created, app.now)}</span>
             {:else}
               {@const v = cellText(r.cells[c.idx])}
-              <span class="td tone-{toneFor(c.label, v)}" class:right={c.right} class:num={c.right} title={v}>{v}</span>
+              <span class="td tone-{toneFor(c.label, v, done)}" class:right={c.right} class:num={c.right} title={v}>{v}</span>
             {/if}
           {/each}
           <span class="td act">

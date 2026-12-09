@@ -6,6 +6,10 @@
 
 <p align="center">A small, fast, read-only Kubernetes explorer for macOS.</p>
 
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="The Bunting start screen. It lists six contexts. Each context has a signal flag, tags, and the version and latency of its API server.">
+</p>
+
 ---
 
 I made Bunting for myself. I work with many clusters, and I wanted a quick way to switch between them, look around, and read logs and events without a heavy app. It does what I need, so I am sharing it. Feel free to use it, change it, and share it.
@@ -49,6 +53,14 @@ You do this only one time. Updates that you download later need the same step.
 - Each context gets a signal flag, made from its name. You can change the flag, set a display name, add tags, and mark a context as production. A production context shows a red mark and a striped band at the top of the window.
 - Recent contexts stay in the rail on the left, in a fixed order. Each context remembers its last page.
 
+![The search palette over the Health page. It lists all contexts and some actions.](docs/screenshots/palette.png)
+
+*Press `⌘K` to switch to a different context, find an object, or run an action.*
+
+![A Deployment in a production context, in the light theme. A red and blue striped band is at the top of the window.](docs/screenshots/light.png)
+
+*A production context has a striped band at the top of the window. Bunting has a light and a dark theme.*
+
 ### Resources
 
 - Lists for all resource kinds, including custom resources. The columns come from the API server, so they are the same as the columns of `kubectl get`.
@@ -56,6 +68,14 @@ You do this only one time. Updates that you download later need the same step.
 - Filter a list by text or by labels (`app=web`, `tier!=db`), sort by a column, and pick a namespace.
 - **Health** shows nodes, pods and workloads that are not ready, and the warnings of the last hour.
 - **Capacity** shows the requests and limits of each node, and the live usage if metrics-server is installed.
+
+![The Health page. It shows the ready counts of nodes, pods and workloads, two pods that need attention, and recent warning events.](docs/screenshots/health.png)
+
+*Health shows what is not ready and why.*
+
+![The Pods list for all namespaces, with a short explanation of what a pod is.](docs/screenshots/pods.png)
+
+*Each list starts with a short explanation of its kind. A pod that crashes shows in red. A finished pod shows in gray.*
 
 ### Object pages
 
@@ -69,12 +89,24 @@ You do this only one time. Updates that you download later need the same step.
 - **Events**: the events of the object, live.
 - **Logs** (pods): see the next section.
 
+![The Overview tab of a pod. It shows the owner, labels, node, IP addresses, and the container with its resources, command, environment and mounts.](docs/screenshots/pod.png)
+
+*The overview of a pod. Links go to the ReplicaSet, the node, the service account, the ConfigMap and the Secret.*
+
+![The Overview tab of a NetworkPolicy. The rule is written as a sentence, and the selected pods are listed.](docs/screenshots/netpol.png)
+
+*A NetworkPolicy as a sentence, with the pods that it selects.*
+
 ### Logs
 
 - Follow the logs of one container or all containers of a pod. Show the logs of the previous container after a crash.
 - Formatted mode reads JSON logs (zap, logrus, pino, slog, ECS), logfmt, klog, zerolog and zap console output, and HTTP access logs. It shows the level, the message and the fields. Click a JSON line to see all its fields.
 - Filter by text or by a regular expression (`/timeout|refused/`). Show only warnings and errors.
 - Save the logs to a file.
+
+![The Logs tab of a pod with JSON logs. Each line shows the time, the level, the message and the fields. Error lines have a red mark.](docs/screenshots/logs.png)
+
+*JSON logs, formatted. Warnings and errors are marked, and you can show only them.*
 
 ### Keyboard shortcuts
 

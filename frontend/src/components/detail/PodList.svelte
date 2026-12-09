@@ -1,7 +1,7 @@
 <script lang="ts">
   import { acquire, release, type LiveTable } from '../../lib/livetable.svelte'
   import { age, cellText } from '../../lib/format'
-  import { rowTone, toneFor } from '../../lib/status'
+  import { isDone, rowTone, toneFor } from '../../lib/status'
   import { app } from '../../lib/state.svelte'
   import type { Row } from '../../lib/types'
 
@@ -65,10 +65,11 @@
       <tbody>
         {#each rows.slice(0, 200) as r (r.uid)}
           {@const tone = rowTone(table.columns, r.cells)}
+          {@const done = isDone(table.columns, r.cells)}
           <tr class="click" onclick={() => app.openObject(ctx, 'pods', r.namespace, r.name)}>
             <td><span class="nm"><span class="dot {tone}"></span><span class="linkish">{r.name}</span></span></td>
             {#if !namespace}<td class="muted">{r.namespace}</td>{/if}
-            <td class="tone-{toneFor('Ready', cellText(r.cells[ri]))}">{cellText(r.cells[ri])}</td>
+            <td class="tone-{toneFor('Ready', cellText(r.cells[ri]), done)}">{cellText(r.cells[ri])}</td>
             <td class="tone-{toneFor('Status', cellText(r.cells[si]))}">{cellText(r.cells[si])}</td>
             <td class="tone-{toneFor('Restarts', cellText(r.cells[rsi]))}">{cellText(r.cells[rsi])}</td>
             {#if showNode}<td class="muted">{ni >= 0 ? cellText(r.cells[ni]) : ''}</td>{/if}
