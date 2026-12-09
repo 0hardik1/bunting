@@ -165,6 +165,8 @@ BUNTING_IT=docker-desktop go test -run Integration -v .
 
 The `main` branch accepts changes only through pull requests. The [CI workflow](.github/workflows/ci.yml) runs the type check, the frontend build, `gofmt`, `go vet` and the Go tests on each pull request, and a pull request can merge only when they pass. Pull requests merge with squash or rebase, so the history of `main` stays linear.
 
+[Dependabot](.github/dependabot.yml) opens pull requests for new versions of the Go modules, the npm packages and the GitHub Actions every Monday. It waits 7 days after a release before it proposes it. Dependabot also opens pull requests for security fixes at once.
+
 ## Releases
 
 The [Release workflow](.github/workflows/release.yml) builds a universal app (Apple silicon and Intel), packs it into a DMG, and attaches the DMG and its SHA-256 checksum to a GitHub release. To publish a new version, push a tag:
