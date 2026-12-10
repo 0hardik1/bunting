@@ -131,6 +131,8 @@ type SubResult struct {
 type subscription struct {
 	context string
 	cancel  context.CancelFunc
+	// Set for a log stream.
+	logs *logStream
 }
 
 func (cl *Cluster) tableRequest(ctx context.Context, k Kind, req TableRequest, watch bool, rv, cont string) ([]byte, io.ReadCloser, error) {

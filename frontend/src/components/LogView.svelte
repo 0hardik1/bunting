@@ -5,13 +5,25 @@
   import LogDetail from './LogDetail.svelte'
   import VirtualRows from './VirtualRows.svelte'
   import { api, errText, events } from '../lib/api'
+  import { selectorString } from '../lib/format'
   import { TreeState } from '../lib/jsontree.svelte'
+  import { acquire, release, type LiveTable } from '../lib/livetable.svelte'
   import { LogFilter, compileFilter } from '../lib/logfilter'
   import { ansiToHtml, canOpen, noteLine, parseLine, type Level, type LogRecord } from '../lib/logparse'
+  import { shortPodName, wantedSources, workloadContainers, type WantedSource } from '../lib/logsources'
   import { app } from '../lib/state.svelte'
-  import type { LogEvent, LogFormat } from '../lib/types'
+  import type { LogEvent, LogFormat, LogSource } from '../lib/types'
 
-  let { ctx, pod, initial, initialPrevious }: { ctx: string; pod: any; initial?: string; initialPrevious?: boolean } = $props()
+  // The view shows the logs of one pod, or of all pods of a workload
+  // together. kindKey is the kind of the workload.
+  let {
+    ctx,
+    pod,
+    workload,
+    kindKey = '',
+    initial,
+    initialPrevious,
+  }: { ctx: string; pod?: any; workload?: any; kindKey?: string; initial?: string; initialPrevious?: boolean } = $props()
 
   // The view keeps the last lines only, up to these limits.
   const MAX_LINES = 20000
@@ -26,8 +38,46 @@
   // In raw format, a line shows this number of characters until it is open.
   const RAW_CHARS = 2000
 
-  const ns: string = untrack(() => pod.metadata.namespace)
-  const podName: string = untrack(() => pod.metadata.name)
+  // With a workload, each line shows its pod.
+  const group = untrack(() => !!workload)
+  const ns: string = untrack(() => (workload ?? pod).metadata.namespace)
+  const name: string = untrack(() => (workload ?? pod).metadata.name)
+  // A stream of many pods has at most this number of readers.
+  const MAX_SOURCES = 50
+  // "All lines" of many pods is too much: the view keeps the last lines
+  // only. This is the largest number of lines to load from each container.
+  const GROUP_TAIL = 5000
+  // The first lines of all containers together stay below the number of
+  // lines that the view and the stream can keep. With many containers, each
+  // container gives fewer lines than the user selected.
+  const FIRST_LINES = 18000
+
+  // ---- The pods of a workload ----
+
+  let selector = $derived(group ? selectorString(workload.spec?.selector) : '')
+  let uid = $derived<string>(group ? (workload.metadata?.uid ?? '') : '')
+  // A ReplicaSet and a Job own their pods. Other pods can have the same
+  // labels.
+  const owned = untrack(() => kindKey === 'replicasets.apps' || kindKey === 'jobs.batch')
+  let podTable = $state<LiveTable | null>(null)
+  $effect(() => {
+    if (!group || !selector) return
+    // With the objects, because the status of each container is necessary.
+    const t = acquire({ context: ctx, key: 'pods', namespace: ns, labelSelector: selector, includeObject: true })
+    podTable = t
+    return () => release(t)
+  })
+  let pods = $derived.by((): any[] => {
+    const out: any[] = []
+    for (const r of podTable?.rows ?? []) {
+      if (owned && !r.owners?.some((o) => o.uid === uid)) continue
+      if (r.object) out.push(r.object)
+    }
+    return out
+  })
+  // The stream starts when all pods are here, so that it starts with the
+  // last lines of all of them.
+  let podState = $derived<'ready' | 'wait' | 'error'>(!group ? 'ready' : !selector || podTable?.status === 'error' ? 'error' : podTable?.complete ? 'ready' : 'wait')
 
   interface C {
     name: string
@@ -35,6 +85,7 @@
     restarts: number
   }
   let containers = $derived.by((): C[] => {
+    if (group) return workloadContainers(workload.spec?.template?.spec, pods).map((c) => ({ ...c, restarts: 0 }))
     const st = new Map<string, any>()
     for (const s of [...(pod.status?.initContainerStatuses ?? []), ...(pod.status?.containerStatuses ?? []), ...(pod.status?.ephemeralContainerStatuses ?? [])])
       st.set(s.name, s)
@@ -45,10 +96,12 @@
     ]
   })
 
-  const firstMain = untrack(() => (pod.spec?.containers ?? [])[0]?.name ?? '')
-  let container = $state<string>(untrack(() => initial) ?? firstMain)
-  let previous = $state(untrack(() => !!initialPrevious))
-  let tail = $state(app.settings.logTail)
+  const mains: string[] = untrack(() => ((group ? workload.spec?.template?.spec : pod.spec)?.containers ?? []).map((c: any) => c.name))
+  // A workload shows all its containers at the start. The user can select
+  // one container, for example to follow only the main container.
+  let container = $state<string>(untrack(() => initial) ?? (group && mains.length > 1 ? '*' : (mains[0] ?? '')))
+  let previous = $state(untrack(() => !group && !!initialPrevious))
+  let tail = $state(group ? app.settings.logTail || GROUP_TAIL : app.settings.logTail)
   let filter = $state('')
   let levelFilter = $state<'all' | 'warn' | 'error'>('all')
   let records = $state.raw<LogRecord[]>([])
@@ -80,6 +133,150 @@
   let streamId: string | null = null
   let off: (() => void) | null = null
 
+  // ---- The readers of a workload ----
+  //
+  // The stream has one reader for each container instance. When a pod
+  // starts in a rollout, or a container starts again, the view adds a
+  // reader to the stream. A reader stops by itself when its container
+  // stops. A reader also stops when its connection breaks, for example
+  // when a kubelet or the API server starts again. The container still
+  // runs then, and the view starts the reader again from the last line.
+
+  // The instances that got a reader.
+  let started = new Set<string>()
+  // The readers that are open.
+  let open = new Map<string, WantedSource>()
+  // The instances that were there when the stream started, and those that
+  // the view saw later. A new instance gives all its lines.
+  let known = new Set<string>()
+  // When the reader of an instance stopped, and when it started.
+  let endedAt = new Map<string, number>()
+  let openedAt = new Map<string, number>()
+  // How many times the view started the reader of an instance again, one
+  // after the other. Each time, it waits longer.
+  let tries = new Map<string, number>()
+  // The number of instances that each container of each pod had. More than
+  // one: the container started again.
+  let runs = new Map<string, number>()
+  // The pods that got a reader in this stream.
+  let followed = new Set<string>()
+  let podCount = $state(0)
+  let sourceCount = $state(0)
+  // Instances with no reader because of MAX_SOURCES.
+  let over = $state(0)
+  // Instances that run, but their reader stopped and a new reader stopped
+  // again: the connection does not come back.
+  let lost = $state(0)
+  let lostTimer = 0
+  // A reader stops a short time before the pod shows that its container
+  // stopped. After this time, a container that still runs lost its reader.
+  const LOST_MS = 5000
+  // A reader that stayed open for this time was good: forget its tries.
+  const GOOD_MS = 60_000
+
+  // The text of the footer: how many pods have an open log. A pod has no
+  // open log before its container starts and after it stops.
+  let streamText = $derived.by(() => {
+    const all = pods.length
+    if (!all) return 'No pods'
+    const of = podCount === all ? '' : ` of ${all.toLocaleString()}`
+    return `Streaming ${podCount.toLocaleString()}${of} ${all === 1 ? 'pod' : 'pods'}`
+  })
+
+  // The sources that need a reader now. first: the stream starts.
+  function pick(first: boolean): LogSource[] {
+    const add: LogSource[] = []
+    const now = Date.now()
+    let waiting = 0
+    let broken = 0
+    let resumed = 0
+    // The time until the next reader can start again.
+    let wake = Infinity
+    for (const s of wantedSources(pods, container)) {
+      const fresh = !first && !known.has(s.key)
+      known.add(s.key)
+      if (started.has(s.key)) {
+        const end = endedAt.get(s.key)
+        if (!s.running || end === undefined) continue
+        // The reader stopped and the container runs: the connection broke.
+        const n = tries.get(s.key) ?? 0
+        const wait = end + LOST_MS * 2 ** Math.min(n, 4) - now
+        if (wait > 0 || open.size >= MAX_SOURCES) {
+          wake = Math.min(wake, wait > 0 ? wait : LOST_MS)
+          // A new reader stopped again: the footer shows this container.
+          if (n) broken++
+          continue
+        }
+        tries.set(s.key, n + 1)
+        endedAt.delete(s.key)
+        open.set(s.key, s)
+        openedAt.set(s.key, now)
+        add.push({ pod: s.pod, container: s.container, key: s.key, resume: true })
+        if (!n) resumed++
+        continue
+      }
+      if (open.size >= MAX_SOURCES) {
+        waiting++
+        continue
+      }
+      started.add(s.key)
+      open.set(s.key, s)
+      openedAt.set(s.key, now)
+      add.push({ pod: s.pod, container: s.container, key: s.key, all: fresh })
+      // One note for a new pod, and one for a container that started
+      // again. The other containers of a new pod get no note of their own.
+      const id = `${s.pod}/${s.container}`
+      const run = (runs.get(id) ?? 0) + 1
+      runs.set(id, run)
+      if (!first) {
+        if (run > 1) queue.push({ note: `${s.container} in ${s.pod} started again` })
+        else if (!followed.has(s.pod)) queue.push({ note: `Following ${s.pod}` })
+      }
+      followed.add(s.pod)
+    }
+    if (resumed) queue.push({ note: resumed === 1 ? 'Connecting again to the log of 1 container' : `Connecting again to the logs of ${resumed.toLocaleString()} containers` })
+    over = waiting
+    lost = broken
+    sourceCount = open.size
+    podCount = new Set([...open.values()].map((s) => s.pod)).size
+    clearTimeout(lostTimer)
+    if (wake < Infinity) lostTimer = window.setTimeout(sync, wake + 100)
+    return add
+  }
+
+  // The reader of an instance stopped.
+  function closeSource(key: string | undefined) {
+    if (!key || !open.delete(key)) return
+    const now = Date.now()
+    endedAt.set(key, now)
+    if (now - (openedAt.get(key) ?? now) >= GOOD_MS) tries.delete(key)
+  }
+
+  // Add readers for the container instances that are new.
+  function sync() {
+    if (!group || !streamId) return
+    const add = pick(false)
+    if (!add.length) return
+    api.addLogs(streamId, add).catch(() => {})
+    schedule()
+  }
+
+  // A pod that stops, or that is not in the list. All its readers stop, and
+  // one note tells of that.
+  function stopping(podName: string): boolean {
+    const p = pods.find((x) => x.metadata?.name === podName)
+    return !p || !!p.metadata.deletionTimestamp
+  }
+  function hasReader(podName: string): boolean {
+    for (const s of open.values()) if (s.pod === podName) return true
+    return false
+  }
+
+  $effect(() => {
+    pods
+    untrack(sync)
+  })
+
   // ---- New lines ----
   //
   // The lines of the stream go into a queue. One time for each frame, the
@@ -87,7 +284,12 @@
   // fast stream cannot stop the window: the queue gets longer, and when it
   // has more lines than the view can keep, the oldest lines in it are
   // dropped before any work is done on them.
-  type Item = { c: string; t: string; cut?: boolean } | { skipped: number } | { ended: string; error?: string } | { completed: true }
+  type Item =
+    | { p?: string; c: string; t: string; cut?: boolean }
+    | { skipped: number }
+    | { ended: string; error?: string; pod?: string; source?: string }
+    | { note: string }
+    | { completed: true }
   let queue: Item[] = []
   let head = 0
   let queuedLines = 0
@@ -153,22 +355,55 @@
       gap = 0
     }
     let completed = false
+    let closed = false
+    // The readers that stopped in this pass, for one note if they are many:
+    // those that ended, and those that failed with the first error.
+    const ends: string[] = []
+    const fails: string[] = []
     let n = 0
     while (head < queue.length) {
       const it = queue[head++]
       if ('t' in it) {
         queuedLines--
         queuedChars -= it.t.length
-        add.push(parseLine(it.c, it.t, it.cut))
+        add.push(parseLine(it.c, it.t, it.cut, it.p))
         if ((++n & 15) === 0 && performance.now() - t0 > PARSE_MS) break
       } else if ('skipped' in it) {
         skipped += it.skipped
         add.push(noteLine(gapText(it.skipped)))
+      } else if ('note' in it) {
+        add.push(noteLine(it.note, 'info'))
       } else if ('ended' in it) {
-        ended = [...ended, it.ended]
-        if (it.error) message = it.error
+        if (!group) {
+          ended = [...ended, it.ended]
+          if (it.error) message = it.error
+          continue
+        }
+        // The reader of one container of one pod stopped. This is usual
+        // in a rollout, so it is a note in the list and the stream goes on.
+        closed = true
+        closeSource(it.source)
+        const p = it.pod ?? ''
+        if (stopping(p)) {
+          // All readers of the pod stop: one note for the pod.
+          if (!hasReader(p)) add.push(noteLine(`The log of ${p} ended`, 'info'))
+          continue
+        }
+        // A reader that the view started again and that stopped again
+        // gives no note each time. The footer shows these containers.
+        if (it.source && (tries.get(it.source) ?? 0) > 0) continue
+        if (it.error) fails.push(`${it.ended} in ${p}: ${it.error}`)
+        else ends.push(`${it.ended} in ${p}`)
       } else completed = true
     }
+    if (ends.length > 3) add.push(noteLine(`The logs of ${ends.length.toLocaleString()} containers ended`, 'info'))
+    else for (const e of ends) add.push(noteLine(`The log of ${e} ended`, 'info'))
+    if (fails.length > 3) add.push(noteLine(`The logs of ${fails.length.toLocaleString()} containers stopped. The first error: ${fails[0]}`))
+    else for (const e of fails) add.push(noteLine(e))
+    // The counts changed, and a source that waited can have a reader now.
+    // sync also sets the time to examine if a container that still runs
+    // lost its reader.
+    if (closed) sync()
     if (head >= queue.length) {
       queue = []
       head = 0
@@ -225,7 +460,7 @@
       }
       queuedLines += e.lines.length
     }
-    if (e.ended) queue.push({ ended: e.ended, error: e.error })
+    if (e.ended) queue.push({ ended: e.ended, error: e.error, pod: e.pod, source: e.source })
     if (e.completed) queue.push({ completed: true })
     schedule()
   }
@@ -236,6 +471,7 @@
     if (streamId) api.stopLogs(streamId).catch(() => {})
     streamId = null
     unschedule()
+    clearTimeout(lostTimer)
     queue = []
     head = 0
     queuedLines = 0
@@ -261,17 +497,32 @@
     follow = true
     status = 'connecting'
     message = ''
+    started = new Set()
+    open = new Map()
+    known = new Set()
+    endedAt = new Map()
+    openedAt = new Map()
+    tries = new Map()
+    runs = new Map()
+    followed = new Set()
+    podCount = sourceCount = over = lost = 0
+    if (group && podState !== 'ready') {
+      // The stream starts when the pods are here: see the effect below.
+      if (podState === 'error') {
+        status = 'error'
+        message = selector ? (podTable?.error ?? '') : 'This workload has no pod selector.'
+      }
+      return
+    }
     const names = container === '*' ? containers.filter((c) => !c.init).map((c) => c.name) : [container]
+    const sources = group ? pick(true) : []
+    const each = Math.min(tail || GROUP_TAIL, Math.max(10, Math.floor(FIRST_LINES / Math.max(1, sources.length))))
     try {
-      const id = await api.startLogs({
-        context: ctx,
-        namespace: ns,
-        pod: podName,
-        containers: names,
-        previous,
-        tailLines: tail,
-        follow: !previous,
-      })
+      const id = await api.startLogs(
+        group
+          ? { context: ctx, namespace: ns, pod: '', containers: [], sources, open: true, previous: false, tailLines: each, follow: true }
+          : { context: ctx, namespace: ns, pod: name, containers: names, previous, tailLines: tail, follow: !previous },
+      )
       if (gen !== generation) {
         api.stopLogs(id)
         events.drop(id)
@@ -280,6 +531,8 @@
       streamId = id
       status = 'streaming'
       off = events.onLogs(id, onEvent)
+      // Pods can change while the stream starts.
+      sync()
     } catch (e) {
       if (gen !== generation) return
       status = 'error'
@@ -291,6 +544,7 @@
     container
     previous
     tail
+    podState
     untrack(start)
   })
   onDestroy(stop)
@@ -376,6 +630,7 @@
     let fixed = 44 + 24
     if (showTs) fixed += 12 * charW + 10
     if (multi) fixed += 12 * charW + 10
+    if (group) fixed += 16 * charW + 10
     if (fmt !== 'raw') fixed += 3 * charW + 10
     return Math.max(20, Math.floor((width - fixed) / charW))
   })
@@ -450,6 +705,15 @@
     return CCOLORS[h % CCOLORS.length]
   }
 
+  // Each pod gets the next color when its first line arrives, so that the
+  // pods of one workload have different colors.
+  const podColors = new Map<string, string>()
+  function pcolor(pod: string): string {
+    let c = podColors.get(pod)
+    if (!c) podColors.set(pod, (c = CCOLORS[podColors.size % CCOLORS.length]))
+    return c
+  }
+
   function sizeText(n: number): string {
     return n >= 1000 * 1024 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`
   }
@@ -457,15 +721,15 @@
   async function save() {
     const text = filtered
       .filter((r) => r.format !== 'note')
-      .map((r) => (r.tsText ? `${r.tsText} ` : '') + (multi ? `[${r.container}] ` : '') + r.raw)
+      .map((r) => (r.tsText ? `${r.tsText} ` : '') + (group ? `[${r.pod}${multi ? '/' + r.container : ''}] ` : multi ? `[${r.container}] ` : '') + r.raw)
       .join('\n')
-    await api.saveText(`${podName}${multi ? '' : '-' + container}${previous ? '-previous' : ''}.log`, text).catch(() => {})
+    await api.saveText(`${name}${multi ? '' : '-' + container}${previous ? '-previous' : ''}.log`, text).catch(() => {})
   }
 </script>
 
 <div class="lv-wrap">
   <div class="tools">
-    <label class="sel" title="Container">
+    <label class="sel" title={group ? 'Container. The view shows this container of all pods.' : 'Container'}>
       <Icon name="box" size={13} />
       <select bind:value={container}>
         {#each containers as c (c.name)}
@@ -475,20 +739,22 @@
       </select>
       <Icon name="chevron-down" size={12} />
     </label>
-    <button
-      class="btn ghost"
-      class:on={previous}
-      onclick={() => (previous = !previous)}
-      title="Logs of the container instance that ran before the last restart. This shows why a container crashed.">
-      <Icon name="clock" size={14} />Previous
-    </button>
-    <label class="sel" title="Lines to load from the end">
+    {#if !group}
+      <button
+        class="btn ghost"
+        class:on={previous}
+        onclick={() => (previous = !previous)}
+        title="Logs of the container instance that ran before the last restart. This shows why a container crashed.">
+        <Icon name="clock" size={14} />Previous
+      </button>
+    {/if}
+    <label class="sel" title={group ? 'Lines to load from the end of each container. With many containers, Bunting loads fewer lines from each, because the view keeps 20,000 lines.' : 'Lines to load from the end'}>
       <select bind:value={tail}>
         <option value={100}>Last 100</option>
         <option value={500}>Last 500</option>
         <option value={1000}>Last 1,000</option>
         <option value={5000}>Last 5,000</option>
-        <option value={0}>All lines</option>
+        {#if !group}<option value={0}>All lines</option>{/if}
       </select>
       <Icon name="chevron-down" size={12} />
     </label>
@@ -524,7 +790,7 @@
     <VirtualRows bind:this={list} items={filtered} key={(r) => r.id} {estimate} tail bind:follow bind:width natural={!wrap} overscan={700} header={top} headerHeight={6} after={notes}>
       {#snippet row(r)}
         {#if r.format === 'note'}
-          <div class="ll gap"><span class="rule"></span><span>{r.msg}</span><span class="rule"></span></div>
+          <div class="ll gap" class:info={r.level === 'info'}><span class="rule"></span><span class="selectable">{r.msg}</span><span class="rule"></span></div>
         {:else}
           {@const open = isOpen(r)}
           {@const can = openable(r)}
@@ -540,6 +806,16 @@
               }}
               onkeydown={() => {}}>
               {#if showTs}<span class="t" title={r.tsText}>{fmtTime(r.ts)}</span>{/if}
+              {#if group}
+                <button
+                  class="p"
+                  style="color:{pcolor(r.pod)}"
+                  title="{r.pod}. Click to open the logs of this pod."
+                  onclick={(e) => {
+                    e.stopPropagation()
+                    app.openObject(ctx, 'pods', ns, r.pod, 'logs', r.container)
+                  }}>{shortPodName(r.pod, name)}</button>
+              {/if}
               {#if multi}<span class="c" style="color:{ccolor(r.container)}">{r.container}</span>{/if}
               {#if fmt === 'raw'}
                 <span class="m selectable"
@@ -573,6 +849,8 @@
         <Icon name="alert" size={14} />
         <span class="selectable">{message || 'The log stream failed.'}</span>
       </div>
+    {:else if group && !records.length && status === 'streaming'}
+      <div class="note">{sourceCount ? 'No log lines.' : 'No pod has a container that started. When a pod starts, its lines show here.'}</div>
     {:else if !records.length && (status === 'done' || ended.length)}
       <div class="note">No log lines{previous ? ' from the previous instance' : ''}.</div>
     {:else if records.length && !filtered.length}
@@ -590,13 +868,22 @@
 
   <div class="foot">
     <span class="st">
-      {#if status === 'streaming' && !previous && !ended.length}<span class="dot ok"></span> Streaming
+      {#if group && status === 'streaming'}<span class="dot {podCount ? 'ok' : 'hollow'}"></span> {streamText}
+      {:else if status === 'streaming' && !previous && !ended.length}<span class="dot ok"></span> Streaming
       {:else if previous}<span class="dot"></span> Previous instance
       {:else}<span class="dot hollow"></span> Not streaming{/if}
     </span>
     <span class="num">{shownCount.toLocaleString()} {shownCount === 1 ? 'line' : 'lines'}{shownCount !== lineCount ? ` of ${lineCount.toLocaleString()}` : ''}</span>
     {#if skipped}
       <span class="num skipped" title="The container wrote lines faster than Bunting can show them. The list shows where lines are not here.">{skipped.toLocaleString()} not shown</span>
+    {/if}
+    {#if over}
+      <span class="skipped" title="Bunting follows at most {MAX_SOURCES} containers at the same time. Select one container, or open a pod, to see the others.">{over.toLocaleString()} {over === 1 ? 'container is' : 'containers are'} not shown</span>
+    {/if}
+    {#if lost}
+      <span class="skipped" title="The connection for the log of a container that still runs stopped. Bunting tries to connect again, and the new lines show after that.">
+        The log of {lost.toLocaleString()} {lost === 1 ? 'container' : 'containers'} stopped. <button class="linkish" onclick={start}>Load again</button>
+      </span>
     {/if}
     {#if held}
       <span class="skipped" title="While you read older lines, no line goes away. The view is full now, and the new lines wait.">The view is full. Go to the latest lines to continue.</span>
@@ -762,6 +1049,9 @@
     font-size: var(--fs-sm);
     white-space: nowrap;
   }
+  .ll.gap.info {
+    color: var(--text-3);
+  }
   .rule {
     flex: 1;
     min-width: 24px;
@@ -811,6 +1101,17 @@
     max-width: 16ch;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .p {
+    flex: none;
+    align-self: flex-start;
+    font: inherit;
+    line-height: inherit;
+    white-space: pre;
+    cursor: pointer;
+  }
+  .p:hover {
+    text-decoration: underline;
   }
   .lv {
     flex: none;

@@ -89,7 +89,7 @@ You do this only one time. Updates that you download later need the same step.
   - Roles and bindings: who has a role, and what a service account can do.
 - **YAML**: syntax colors, line numbers, indent guides and find. Secret values stay hidden until you click **Show values**.
 - **Events**: the events of the object, live.
-- **Logs** (pods): see the next section.
+- **Logs** (pods, Deployments, StatefulSets, DaemonSets, ReplicaSets and Jobs): see the next section.
 
 ![The Overview tab of a pod. It shows the owner, labels, node, IP addresses, and the container with its resources, command, environment and mounts.](docs/screenshots/pod.png)
 
@@ -102,6 +102,7 @@ You do this only one time. Updates that you download later need the same step.
 ### Logs
 
 - Follow the logs of one container or all containers of a pod. Show the logs of the previous container after a crash.
+- Follow the logs of all pods of a workload together, in the **Logs** tab of a Deployment, StatefulSet, DaemonSet, ReplicaSet or Job. Each line shows its pod, and the lines of all pods are in the sequence of their timestamps. Select one container to follow only that container of all pods, for example the main container without the sidecars. When a rollout starts new pods, or when a container starts again, Bunting follows them automatically. If the connection of a log breaks while its container still runs (for example, when a kubelet or the API server starts again), Bunting connects again and continues after the last line. Click the pod of a line to open the logs of that pod. Bunting follows at most 50 containers at the same time.
 - Bunting reads JSON logs (zap, logrus, pino, slog, ECS), logfmt, klog, zerolog and zap console output, and HTTP access logs. There are three formats: **Compact** shows each line as one short row with the level, the message and the first fields. **Expanded** opens all lines. **Raw** shows the text as the container wrote it.
 - Click a line to open it. A JSON line opens as a tree: objects and arrays are collapsed, and you can open them one at a time or all together. You can copy a value or the full JSON, and filter the logs by a value. If a text value holds a correct JSON document (a request body, for example), it also shows as a tree. Click **JSON** to see the text again.
 - The view keeps the last 20,000 lines. While you read older lines, no line goes away. If a container writes lines faster than Bunting can show them, a note shows how many lines are not there. A line longer than 1 MB is cut.
@@ -186,7 +187,7 @@ To get a DMG without a release, run the workflow by hand (**Actions > Release > 
 
 - Bunting reads kubeconfig files with client-go. It never writes to them.
 - Lists use the `Table` format of the API server, in pages of 500 objects. Watches send changes to the window in batches every 120 ms, and the window applies them at most one time for each frame.
-- Log streams send lines in batches every 50 ms. The window parses them in small parts so that it stays smooth.
+- Log streams send lines in batches every 50 ms. The window parses them in small parts so that it stays smooth. A stream of more than one container sorts its lines by the timestamp of the kubelet: the first lines wait a short time until each container sent its last lines, and after that the lines of each batch are sorted.
 - Settings are in `~/Library/Application Support/Bunting/settings.json`.
 
 | Path | Contents |
