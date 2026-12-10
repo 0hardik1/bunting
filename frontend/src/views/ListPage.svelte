@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import Icon from '../components/Icon.svelte'
   import NamespacePicker from '../components/NamespacePicker.svelte'
   import VirtualList from '../components/VirtualList.svelte'
@@ -8,6 +8,7 @@
   import { KIND_DOCS } from '../lib/kinddocs'
   import { age, cellText } from '../lib/format'
   import { isDone, rowTone, toneFor } from '../lib/status'
+  import { RowFilter, RowSorter, sortValue, type SortValue } from '../lib/tablesort'
   import { app } from '../lib/state.svelte'
   import type { ClusterInfo, ClusterRoute, Row } from '../lib/types'
 
@@ -51,11 +52,19 @@
     desc: string
   }
 
+  // The column widths come from the text of the rows. A long table measures
+  // them when it loads, not for each change: if the widths moved with the
+  // data, all rows in view would get a new layout many times each second.
+  // A short table follows its data, which costs little.
+  const SAMPLE = 400
+  let measured = $derived(table ? (table.rows.length <= SAMPLE ? table.rows : table.columns) : null)
+
   let cols = $derived.by((): DCol[] => {
     if (!table) return []
+    measured
     const out: DCol[] = []
-    const rows = table.rows
-    const sample = rows.length > 400 ? rows.slice(0, 400) : rows
+    const rows = untrack(() => table!.rows)
+    const sample = rows.length > SAMPLE ? rows.slice(0, SAMPLE) : rows
     const measure = (label: string, get: (r: Row) => string, min = 56, max = 420) => {
       let m = label.length * 7.3 + 30
       for (const r of sample) m = Math.max(m, get(r).length * 7.1 + 26)
@@ -93,48 +102,55 @@
   let template = $derived(cols.map((c, i) => (i === cols.length - 1 ? `minmax(${c.width}px, 1fr)` : `${c.width}px`)).join(' ') + ' 36px')
   let minWidth = $derived(cols.reduce((n, c) => n + c.width, 0) + 36 + 24)
 
-  function value(r: Row, c: DCol): string {
-    if (c.type === 'ns') return r.namespace
-    if (c.type === 'name') return r.name
-    if (c.type === 'age') return age(r.created, app.now)
-    return cellText(r.cells[c.idx])
+  // The sort value of a row for one column.
+  function sortValueOf(r: Row, c: DCol): SortValue {
+    if (c.type === 'age') return { n: -Date.parse(r.created), s: '' }
+    return sortValue(c.type === 'ns' ? r.namespace : c.type === 'name' ? r.name : cellText(r.cells[c.idx]))
   }
 
-  let filtered = $derived.by(() => {
-    if (!table) return []
-    const terms = filter.trim().split(/\s+/).filter(Boolean)
-    let rows = table.rows
-    if (terms.length) {
-      rows = rows.filter((r) =>
-        terms.every((t) => {
+  // The filter and the sort keep their work for each row, see tablesort.ts.
+  const rowFilter = new RowFilter<Row>((r) => [r.name, r.namespace, ...r.cells.map(cellText)].join('\n'))
+  const sorter = new RowSorter<Row>((r) => r.ord ?? 0)
+
+  type Pred = (r: Row) => boolean
+  let preds = $derived(
+    filter
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((t): Pred => {
+        if (t.includes('=')) {
           const neg = t.includes('!=')
-          if (t.includes('=')) {
-            const [k, v] = t.split(neg ? '!=' : '=')
+          const [k, v] = t.split(neg ? '!=' : '=')
+          return (r) => {
             const lv = r.labels?.[k]
             return neg ? lv !== v : v === '' ? lv !== undefined : lv === v
           }
-          const tl = t.toLowerCase()
-          if (r.name.toLowerCase().includes(tl) || r.namespace.toLowerCase().includes(tl)) return true
-          return r.cells.some((c) => cellText(c).toLowerCase().includes(tl))
-        }),
-      )
-    }
-    if (sortBy) {
-      const c = cols.find((x) => x.id === sortBy)
-      if (c) {
-        const dir = sortDesc ? -1 : 1
-        rows = [...rows].sort((a, b) => {
-          if (c.type === 'age') return dir * (Date.parse(b.created) - Date.parse(a.created))
-          const va = value(a, c)
-          const vb = value(b, c)
-          const na = parseFloat(va)
-          const nb = parseFloat(vb)
-          if (!isNaN(na) && !isNaN(nb) && /^[\d.]/.test(va) && /^[\d.]/.test(vb)) return dir * (na - nb)
-          return dir * va.localeCompare(vb, undefined, { numeric: true })
-        })
-      }
-    }
-    return rows
+        }
+        const tl = t.toLowerCase()
+        return (r) => rowFilter.haystack(r).includes(tl)
+      }),
+  )
+
+  let matching = $derived.by(() => {
+    if (!table) return []
+    const ps = preds
+    if (!ps.length) return table.rows
+    return table.rows.filter((r) => {
+      for (const p of ps) if (!p(r)) return false
+      return true
+    })
+  })
+
+  let sortCol = $derived(sortBy ? cols.find((x) => x.id === sortBy) : undefined)
+  // The sort depends on the column, not on its measured width.
+  let sortSpec = $derived(sortCol ? `${sortCol.id}:${sortCol.type}:${sortCol.idx}:${sortDesc ? 'd' : 'a'}` : '')
+
+  let filtered = $derived.by(() => {
+    const rows = matching
+    if (!sortSpec) return rows
+    const c = untrack(() => sortCol)!
+    return sorter.sort(rows, sortSpec, (r) => sortValueOf(r, c), sortDesc)
   })
 
   function setSort(id: string) {
@@ -202,7 +218,17 @@
   <header class="bar drag">
     <div class="title">
       <h1>{kind?.label ?? route.key}</h1>
-      {#if table?.loaded}<span class="count num" title="Shown and total">{filter ? `${filtered.length} of ${table.rows.length}` : table.rows.length}</span>{/if}
+      {#if table?.loaded}
+        <span class="count num" title={table.complete ? 'Shown and total' : 'The list is still loading'}
+          >{filter ? `${filtered.length} of ${table.rows.length}` : table.rows.length}{table.complete ? '' : '…'}</span>
+        {#if table.truncated}
+          <span
+            class="cut"
+            title="The cluster has more objects than this list can show. The list has the first 20,000 objects that the API server returned, and the objects that changed after that.{kind?.namespaced
+              ? ' Pick a namespace to see all objects of that namespace.'
+              : ''}">Not all objects are shown</span>
+        {/if}
+      {/if}
     </div>
     <div class="tools no-drag">
       {#if kind?.namespaced}<NamespacePicker ctx={route.ctx} />{/if}
@@ -353,6 +379,14 @@
   .count {
     color: var(--text-3);
     font-size: var(--fs-sm);
+    white-space: nowrap;
+  }
+  .cut {
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--warn-bg);
+    color: var(--warn);
+    font-size: var(--fs-xs);
     white-space: nowrap;
   }
   .tools {

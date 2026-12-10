@@ -18,6 +18,8 @@ type App struct {
 	settings *settingsStore
 	envReady chan struct{}
 	seq      atomic.Uint64
+	// onEmit replaces the Wails event bus in tests.
+	onEmit func(name string, data any)
 }
 
 func NewApp() *App {
@@ -47,6 +49,10 @@ func (a *App) shutdown(ctx context.Context) {
 }
 
 func (a *App) emit(name string, data any) {
+	if a.onEmit != nil {
+		a.onEmit(name, data)
+		return
+	}
 	if a.ctx == nil {
 		return
 	}

@@ -141,8 +141,19 @@
           <div><strong>Show timestamps</strong><p>The kubelet adds a timestamp to each line. Bunting shows it in your local time.</p></div>
           <input type="checkbox" checked={app.settings.logTimestamps} onchange={(e) => set('logTimestamps', e.currentTarget.checked)} />
         </div>
+        <div class="opt">
+          <div>
+            <strong>Format</strong>
+            <p>Compact shows one short line for each log line. Expanded shows all fields of each line. Raw shows the lines as the container wrote them.</p>
+          </div>
+          <div class="seg">
+            {#each [['compact', 'Compact'], ['expanded', 'Expanded'], ['raw', 'Raw']] as const as [v, label] (v)}
+              <button class:on={(app.settings.logFormat ?? 'compact') === v} onclick={() => set('logFormat', v)}>{label}</button>
+            {/each}
+          </div>
+        </div>
         <div class="about">
-          <p>In formatted mode, Bunting reads JSON logs (zap, logrus, pino, slog, ECS), logfmt, klog and HTTP access logs. It shows the level, the message and the other fields. Click a line to see all fields.</p>
+          <p>Bunting reads JSON logs (zap, logrus, pino, slog, ECS), logfmt, klog and HTTP access logs. In compact format, a line shows the level, the message and a few short fields, also when the line is a large JSON document. Click a line to open it: you see all fields as a tree, and you can filter the log by a value.</p>
         </div>
       {:else}
         <table class="mtable">

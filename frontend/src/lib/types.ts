@@ -71,8 +71,13 @@ export interface Row {
   cells: unknown[]
   labels: Record<string, string> | null
   owners: OwnerRef[] | null
+  // The full object. In a list of events it has only the fields that the
+  // UI shows (see eventView in tables.go).
   object?: any
   yaml?: string
+  // The place of the row in its table: a row with a lower number comes
+  // first. LiveTable sets it. It does not come from the backend.
+  ord?: number
 }
 
 export interface TableResult {
@@ -81,6 +86,8 @@ export interface TableResult {
   namespace: string
   columns: Column[]
   rows: Row[]
+  // The cluster has more objects than the list can show (20,000).
+  truncated?: boolean
 }
 
 export interface TableRequest {
@@ -101,6 +108,18 @@ export interface SubEvent {
   deletes?: string[]
   status?: string
   error?: string
+  // All pages of the list have arrived.
+  complete?: boolean
+  // Comes with complete: the list stopped at 20,000 objects and the
+  // cluster has more.
+  truncated?: boolean
+}
+
+export interface SubResult {
+  id: string
+  table: TableResult
+  // The table has only the first page. The other pages arrive as events.
+  partial?: boolean
 }
 
 export interface LogRequest {
@@ -115,7 +134,11 @@ export interface LogRequest {
 
 export interface LogEvent {
   id: string
-  lines?: { c: string; t: string }[]
+  // cut: the line was too long and t has only its start.
+  lines?: { c: string; t: string; cut?: boolean }[]
+  // Lines that the backend dropped before these lines, because they
+  // arrived faster than the UI can show them.
+  skipped?: number
   ended?: string
   error?: string
   completed?: boolean
@@ -130,6 +153,9 @@ export interface ContextPrefs {
   production?: boolean
 }
 
+// How the log view shows structured lines (JSON, logfmt, klog).
+export type LogFormat = 'compact' | 'expanded' | 'raw'
+
 export interface Settings {
   theme: 'system' | 'dark' | 'light'
   startup: 'picker' | 'last'
@@ -140,6 +166,7 @@ export interface Settings {
   logTail: number
   logWrap: boolean
   logTimestamps: boolean
+  logFormat: LogFormat
   namespaces: Record<string, string>
   sidebarWidth: number
   collapsed: Record<string, boolean>

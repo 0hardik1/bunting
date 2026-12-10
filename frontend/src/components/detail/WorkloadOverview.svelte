@@ -20,7 +20,12 @@
   let children = $state<LiveTable | null>(null)
   $effect(() => {
     if (!childKey) return
-    const t = acquire({ context: ctx, key: childKey, namespace: ns, includeObject: true })
+    // The ReplicaSets of a Deployment always have the labels of its
+    // selector. With the selector, the API server sends only these, and not
+    // all ReplicaSets of the namespace with their full objects. The owner
+    // check below stays, because other ReplicaSets can have the same labels.
+    const labelSelector = kind.key === 'deployments.apps' && selector ? selector : undefined
+    const t = acquire({ context: ctx, key: childKey, namespace: ns, includeObject: true, labelSelector })
     children = t
     return () => release(t)
   })

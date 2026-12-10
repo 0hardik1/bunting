@@ -1,19 +1,32 @@
+<script lang="ts" module>
+  import type { SearchItem } from '../lib/types'
+
+  // The search index of each context, with the names in lower case. It
+  // stays while the app runs, so the palette shows results at once when it
+  // opens again. Each open reads the index again in the background.
+  interface Index {
+    items: SearchItem[]
+    lower: string[]
+  }
+  const indexes = new Map<string, Index>()
+  const NO_INDEX: Index = { items: [], lower: [] }
+</script>
+
 <script lang="ts">
   import { tick } from 'svelte'
   import Flag from './Flag.svelte'
   import Icon from './Icon.svelte'
   import { api } from '../lib/api'
   import { app } from '../lib/state.svelte'
-  import type { Kind, SearchItem } from '../lib/types'
+  import type { Kind } from '../lib/types'
 
   let q = $state('')
   let sel = $state(0)
   let input: HTMLInputElement | undefined = $state()
   let listEl: HTMLDivElement | undefined = $state()
-  let index = $state.raw<SearchItem[]>([])
-  let indexing = $state(false)
-
   const ctx = app.currentCtx
+  let index = $state.raw<Index>((ctx && indexes.get(ctx)) || NO_INDEX)
+  let indexing = $state(false)
   let kinds = $derived<Kind[]>(ctx ? (app.clusters[ctx]?.kinds ?? []) : [])
 
   $effect(() => {
@@ -25,7 +38,10 @@
     indexing = true
     api
       .searchIndex(ctx)
-      .then((r) => (index = r))
+      .then((r) => {
+        index = { items: r, lower: r.map((it) => it.name.toLowerCase()) }
+        indexes.set(ctx, index)
+      })
       .catch(() => {})
       .finally(() => (indexing = false))
   })
@@ -37,7 +53,11 @@
     | { type: 'action'; id: string; label: string; hint?: string; icon: string; run: () => void; score: number }
 
   function score(text: string, t: string): number {
-    const s = text.toLowerCase()
+    return scoreLower(text.toLowerCase(), t)
+  }
+
+  // s and t are in lower case.
+  function scoreLower(s: string, t: string): number {
     if (!t) return 1
     if (s === t) return 120
     if (s.startsWith(t)) return 100 - Math.min(20, s.length - t.length) / 2
@@ -46,8 +66,40 @@
     if (i >= 0) return 60
     // Letters in order, for typos and initials.
     let j = 0
-    for (const ch of s) if (ch === t[j]) j++
+    for (let k = 0; k < s.length && j < t.length; k++) if (s.charCodeAt(k) === t.charCodeAt(j)) j++
     return j === t.length ? 20 : 0
+  }
+
+  // The best objects for a term: at most max of them, the highest score
+  // first, then by name. The index can have 100,000 objects and this runs
+  // for each key that the user presses, so it makes no objects and no
+  // strings for the objects that do not match, and it does not sort them
+  // all: it keeps a short sorted list.
+  const MAX_OBJECTS = 40
+  function bestObjects(ix: Index, term: string, kindKey: string | undefined, max: number): { i: number; score: number }[] {
+    const { items, lower } = ix
+    const best: { i: number; score: number }[] = []
+    const before = (sa: number, ia: number, sb: number, ib: number) => sa > sb || (sa === sb && (lower[ia] < lower[ib] || (lower[ia] === lower[ib] && ia < ib)))
+    for (let i = 0; i < items.length; i++) {
+      if (kindKey !== undefined && items[i].key !== kindKey) continue
+      const sc = scoreLower(lower[i], term)
+      if (sc <= 0) continue
+      if (best.length === max) {
+        const w = best[max - 1]
+        if (!before(sc, i, w.score, w.i)) continue
+      }
+      let lo = 0
+      let hi = best.length
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        if (before(sc, i, best[mid].score, best[mid].i)) hi = mid
+        else lo = mid + 1
+      }
+      best.splice(lo, 0, { i, score: sc })
+      if (best.length > max) best.pop()
+    }
+    // Loose letter-order matches only help when nothing contains the term.
+    return best.length && best[0].score >= 60 ? best.filter((b) => b.score >= 60) : best
   }
 
   function kindMatch(k: Kind, t: string): number {
@@ -111,14 +163,10 @@
     const byKey = new Map(kinds.map((k) => [k.key, k]))
     let objs: Item[] = []
     if (objTerm || kindFilter) {
-      objs = index
-        .filter((it) => !kindFilter || it.key === kindFilter.key)
-        .map((it) => ({ type: 'object' as const, id: `o:${it.key}/${it.namespace}/${it.name}`, item: it, kind: byKey.get(it.key), score: score(it.name, objTerm) }))
-        .filter((x) => x.score > 0)
-        .sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name))
-      // Loose letter-order matches only help when nothing contains the term.
-      if (objs.some((o) => o.score >= 60)) objs = objs.filter((o) => o.score >= 60)
-      objs = objs.slice(0, 40)
+      objs = bestObjects(index, objTerm, kindFilter?.key, MAX_OBJECTS).map(({ i, score }) => {
+        const it = index.items[i]
+        return { type: 'object' as const, id: `o:${it.key}/${it.namespace}/${it.name}`, item: it, kind: byKey.get(it.key), score }
+      })
     }
 
     const acts = actions()

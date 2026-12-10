@@ -4,7 +4,7 @@
   import Flag from '../components/Flag.svelte'
   import NamespacePicker from '../components/NamespacePicker.svelte'
   import { acquire, release, type LiveTable } from '../lib/livetable.svelte'
-  import { age, cellText, plural } from '../lib/format'
+  import { cellText, duration, plural } from '../lib/format'
   import { toneFor } from '../lib/status'
   import { app } from '../lib/state.svelte'
   import type { ClusterInfo, ClusterRoute, Row } from '../lib/types'
@@ -29,11 +29,16 @@
       (deps = has('deployments.apps') ? acquire({ context: ctx, key: 'deployments.apps', namespace: n }) : null),
       (sts = has('statefulsets.apps') ? acquire({ context: ctx, key: 'statefulsets.apps', namespace: n }) : null),
       (ds = has('daemonsets.apps') ? acquire({ context: ctx, key: 'daemonsets.apps', namespace: n }) : null),
-      (evs = acquire({ context: ctx, key: 'events', namespace: n, includeObject: true })),
+      // Only warnings: the server filters, so normal events do not come here.
+      (evs = acquire({ context: ctx, key: 'events', namespace: n, fieldSelector: 'type=Warning', includeObject: true })),
     ]
     return () => t.forEach((x) => x && release(x))
   })
   onDestroy(() => release(nodes))
+
+  // The lists that stopped at the limit of 20,000 objects. The numbers
+  // from these lists are too small, and the page says so.
+  let cut = $derived([pods?.truncated ? 'pods' : '', deps?.truncated ? 'deployments' : '', evs?.truncated ? 'warning events' : ''].filter(Boolean))
 
   function col(t: LiveTable, name: string): number {
     return t.columns.findIndex((c) => c.name.toLowerCase() === name)
@@ -48,8 +53,10 @@
     error: string
   }
 
+  // A card shows numbers only when the list is complete. A long list arrives
+  // page by page, and a count of the first pages would look like a total.
   function readyStat(t: LiveTable | null, column = 'ready'): Stat {
-    const s: Stat = { total: 0, ok: 0, warn: 0, err: 0, loaded: !!t?.loaded, error: t?.status === 'error' ? t.error : '' }
+    const s: Stat = { total: 0, ok: 0, warn: 0, err: 0, loaded: !!t?.complete, error: t?.status === 'error' ? t.error : '' }
     if (!t) return s
     const i = col(t, column)
     for (const r of t.rows) {
@@ -62,23 +69,33 @@
     return s
   }
 
-  function podTone(t: LiveTable, r: Row): 'ok' | 'warn' | 'err' {
-    const si = col(t, 'status')
-    const ri = col(t, 'ready')
+  type PodTone = 'ok' | 'warn' | 'err'
+  // The tone of a pod row. A row object does not change, so each row is
+  // classified one time, not again for each update of the list.
+  const podTones = new WeakMap<Row, PodTone>()
+  let podCols = $derived(pods ? { status: col(pods, 'status'), ready: col(pods, 'ready'), restarts: col(pods, 'restarts') } : null)
+
+  function podTone(r: Row, si: number, ri: number): PodTone {
+    let tone = podTones.get(r)
+    if (tone) return tone
     const status = cellText(r.cells[si])
     const st = toneFor('status', status)
-    if (st === 'err') return 'err'
-    if (/^(completed|succeeded)$/i.test(status)) return 'ok'
-    const rt = ri >= 0 ? toneFor('ready', r.cells[ri]) : 'ok'
-    if (st === 'warn' || rt !== 'ok' || r.deleting) return rt === 'err' && status !== 'Running' ? 'err' : 'warn'
-    return 'ok'
+    if (st === 'err') tone = 'err'
+    else if (/^(completed|succeeded)$/i.test(status)) tone = 'ok'
+    else {
+      const rt = ri >= 0 ? toneFor('ready', r.cells[ri]) : 'ok'
+      if (st === 'warn' || rt !== 'ok' || r.deleting) tone = rt === 'err' && status !== 'Running' ? 'err' : 'warn'
+      else tone = 'ok'
+    }
+    podTones.set(r, tone)
+    return tone
   }
 
   let nodeStat = $derived(readyStat(nodes, 'status'))
   let depStat = $derived(readyStat(deps))
   let stsStat = $derived(readyStat(sts))
   let dsStat = $derived.by(() => {
-    const s: Stat = { total: 0, ok: 0, warn: 0, err: 0, loaded: !!ds?.loaded, error: '' }
+    const s: Stat = { total: 0, ok: 0, warn: 0, err: 0, loaded: !!ds?.complete, error: '' }
     if (!ds) return s
     const d = col(ds, 'desired')
     const r = col(ds, 'ready')
@@ -92,47 +109,91 @@
     }
     return s
   })
-  let podStat = $derived.by(() => {
-    const s: Stat = { total: 0, ok: 0, warn: 0, err: 0, loaded: !!pods?.loaded, error: pods?.status === 'error' ? pods.error : '' }
-    if (!pods) return s
+
+  // One pass over the pods gives the counts and the pods with a problem.
+  let podHealth = $derived.by(() => {
+    const stat: Stat = { total: 0, ok: 0, warn: 0, err: 0, loaded: !!pods?.complete, error: pods?.status === 'error' ? pods.error : '' }
+    const bad: Row[] = []
+    if (!pods || !podCols) return { stat, bad }
+    const { status, ready } = podCols
     for (const r of pods.rows) {
-      s.total++
-      s[podTone(pods, r)]++
+      const tone = podTone(r, status, ready)
+      stat.total++
+      stat[tone]++
+      if (tone !== 'ok') bad.push(r)
     }
-    return s
+    return { stat, bad }
   })
+  let podStat = $derived(podHealth.stat)
 
+  // The 50 pods to show: failing pods first, then by name. A broken cluster
+  // can have thousands of pods with a problem, so this keeps the best 50
+  // and does not sort them all.
+  const TOP = 50
   let problemPods = $derived.by(() => {
-    if (!pods) return []
-    const si = col(pods, 'status')
-    const ri = col(pods, 'restarts')
-    return pods.rows
-      .map((r) => ({ r, tone: podTone(pods!, r), status: cellText(r.cells[si]), restarts: cellText(r.cells[ri]) }))
-      .filter((x) => x.tone !== 'ok')
-      .sort((a, b) => (a.tone === b.tone ? a.r.name.localeCompare(b.r.name) : a.tone === 'err' ? -1 : 1))
-      .slice(0, 50)
+    if (!podCols) return []
+    const { status, ready, restarts } = podCols
+    const before = (a: Row, b: Row) => {
+      const ta = podTone(a, status, ready)
+      const tb = podTone(b, status, ready)
+      return ta === tb ? a.name < b.name : ta === 'err'
+    }
+    const top: Row[] = []
+    for (const r of podHealth.bad) {
+      if (top.length === TOP && !before(r, top[TOP - 1])) continue
+      let i = top.length
+      while (i > 0 && before(r, top[i - 1])) i--
+      top.splice(i, 0, r)
+      if (top.length > TOP) top.pop()
+    }
+    return top.map((r) => ({ r, tone: podTone(r, status, ready), status: cellText(r.cells[status]), restarts: cellText(r.cells[restarts]) }))
   })
 
-  // Warnings of the last hour, one line per object and reason.
+  // Warnings of the last hour, one line per object and reason. The parts
+  // of an event that this needs are read one time for each row object.
+  interface Warn {
+    key: string
+    last: number
+    count: number
+  }
+  const warnInfo = new WeakMap<Row, Warn | null>()
+  function warnOf(r: Row): Warn | null {
+    let w = warnInfo.get(r)
+    if (w === undefined) {
+      const o = r.object
+      if (!o || o.type !== 'Warning') w = null
+      else {
+        const io = o.involvedObject ?? {}
+        w = {
+          key: `${io.kind}/${io.namespace}/${io.name}/${o.reason}`,
+          last: Date.parse(o.series?.lastObservedTime || o.lastTimestamp || o.eventTime || r.created),
+          count: o.series?.count || o.count || 1,
+        }
+      }
+      warnInfo.set(r, w)
+    }
+    return w
+  }
+  // The window of one hour moves in steps of ten seconds. A step for each
+  // second would make this list work again each second for nothing.
+  let hourAgo = $derived(Math.floor(app.now / 10_000) * 10_000 - 3600_000)
+
   let warnings = $derived.by(() => {
     if (!evs) return []
-    const hour = app.now - 3600_000
+    const hour = hourAgo
     const groups = new Map<string, { o: any; reason: string; message: string; count: number; last: number; ns: string }>()
     for (const r of evs.rows) {
-      const o = r.object
-      if (!o || o.type !== 'Warning') continue
-      const last = Date.parse(o.series?.lastObservedTime || o.lastTimestamp || o.eventTime || r.created)
-      if (last < hour) continue
-      const io = o.involvedObject ?? {}
-      const k = `${io.kind}/${io.namespace}/${io.name}/${o.reason}`
-      const g = groups.get(k)
-      const count = o.series?.count || o.count || 1
-      if (!g) groups.set(k, { o: io, reason: o.reason, message: o.message, count, last, ns: r.namespace })
-      else {
-        g.count += count
-        if (last > g.last) {
-          g.last = last
-          g.message = o.message
+      const w = warnOf(r)
+      if (!w || w.last < hour) continue
+      const g = groups.get(w.key)
+      if (!g) {
+        const o = r.object
+        groups.set(w.key, { o: o.involvedObject ?? {}, reason: o.reason, message: o.message, count: w.count, last: w.last, ns: r.namespace })
+      } else {
+        g.count += w.count
+        if (w.last > g.last) {
+          g.last = w.last
+          g.message = r.object.message
         }
       }
     }
@@ -172,6 +233,13 @@
         <p>Kubernetes {info.version}{nodeStat.loaded ? `, ${plural(nodeStat.total, 'node')}` : ''}</p>
       </div>
     </section>
+
+    {#if cut.length}
+      <p class="cut">
+        This cluster has more than 20,000 {cut.length > 1 ? `${cut.slice(0, -1).join(', ')} and ${cut[cut.length - 1]}` : cut[0]}. The numbers on this page come from the first 20,000 only, so they are too small. Pick a namespace
+        to get exact numbers.
+      </p>
+    {/if}
 
     <section class="cards">
       {#each cards as c (c.key)}
@@ -246,7 +314,7 @@
                 <span class="l-name"><span class="muted">{w.o.kind}</span> {w.o.name} <span class="tone-warn">{w.reason}</span></span>
                 <span class="l-msg">{w.message}</span>
               </span>
-              <span class="l-meta num">{w.count > 1 ? `×${w.count}` : ''} {age(new Date(w.last).toISOString(), app.now)} ago</span>
+              <span class="l-meta num">{w.count > 1 ? `×${w.count}` : ''} {duration((app.now - w.last) / 1000)} ago</span>
             </button>
           {/each}
         {/if}
@@ -256,6 +324,14 @@
 </div>
 
 <style>
+  .cut {
+    margin: 0 0 14px;
+    padding: 8px 12px;
+    border-radius: var(--radius, 8px);
+    background: var(--warn-bg);
+    color: var(--warn);
+    font-size: var(--fs-sm);
+  }
   .page {
     flex: 1;
     min-height: 0;

@@ -11,6 +11,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	apiversion "k8s.io/apimachinery/pkg/version"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -110,7 +111,15 @@ func (a *App) Connect(name string, refresh bool) (*ClusterInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	cs, err := kubernetes.NewForConfig(cfg)
+	// The typed client reads only built-in kinds (pods, nodes), and all
+	// API servers can send these as protobuf. A list of all pods of a large
+	// cluster is some times smaller as protobuf than as JSON, and Go
+	// decodes it much faster. The other clients keep JSON: they read
+	// tables and custom resources.
+	pcfg := rest.CopyConfig(cfg)
+	pcfg.ContentType = "application/vnd.kubernetes.protobuf"
+	pcfg.AcceptContentTypes = "application/vnd.kubernetes.protobuf,application/json"
+	cs, err := kubernetes.NewForConfig(pcfg)
 	if err != nil {
 		return nil, err
 	}
@@ -129,11 +138,20 @@ func (a *App) Connect(name string, refresh bool) (*ClusterInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	ver, err := dc.ServerVersion()
-	if err != nil {
-		return nil, fmt.Errorf("%s", friendlyError(err))
-	}
+	// The version and the API resources are two requests that do not depend
+	// on each other: send them at the same time.
+	var ver *apiversion.Info
+	var verr error
+	verDone := make(chan struct{})
+	go func() {
+		defer close(verDone)
+		ver, verr = dc.ServerVersion()
+	}()
 	lists, derr := dc.ServerPreferredResources()
+	<-verDone
+	if verr != nil {
+		return nil, fmt.Errorf("%s", friendlyError(verr))
+	}
 	if derr != nil && len(lists) == 0 {
 		return nil, fmt.Errorf("%s", friendlyError(derr))
 	}

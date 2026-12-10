@@ -64,7 +64,7 @@ You do this only one time. Updates that you download later need the same step.
 ### Resources
 
 - Lists for all resource kinds, including custom resources. The columns come from the API server, so they are the same as the columns of `kubectl get`.
-- Lists update live through watches. Large lists use virtual scrolling.
+- Lists update live through watches. Large lists use virtual scrolling, and a long list shows its first rows while the other rows load. A list shows a maximum of 20,000 objects, and it shows a note when the cluster has more.
 - Filter a list by text or by labels (`app=web`, `tier!=db`), sort by a column, and pick a namespace.
 - **Health** shows nodes, pods and workloads that are not ready, and the warnings of the last hour.
 - **Capacity** shows the requests and limits of each node, and the live usage if metrics-server is installed.
@@ -100,7 +100,9 @@ You do this only one time. Updates that you download later need the same step.
 ### Logs
 
 - Follow the logs of one container or all containers of a pod. Show the logs of the previous container after a crash.
-- Formatted mode reads JSON logs (zap, logrus, pino, slog, ECS), logfmt, klog, zerolog and zap console output, and HTTP access logs. It shows the level, the message and the fields. Click a JSON line to see all its fields.
+- Bunting reads JSON logs (zap, logrus, pino, slog, ECS), logfmt, klog, zerolog and zap console output, and HTTP access logs. There are three formats: **Compact** shows each line as one short row with the level, the message and the first fields. **Expanded** opens all lines. **Raw** shows the text as the container wrote it.
+- Click a line to open it. A JSON line opens as a tree: objects and arrays are collapsed, and you can open them one at a time or all together. You can copy a value or the full JSON, and filter the logs by a value.
+- The view keeps the last 20,000 lines. While you read older lines, no line goes away. If a container writes lines faster than Bunting can show them, a note shows how many lines are not there. A line longer than 1 MB is cut.
 - Filter by text or by a regular expression (`/timeout|refused/`). Show only warnings and errors.
 - Save the logs to a file.
 
@@ -163,7 +165,7 @@ BUNTING_IT=docker-desktop go test -run Integration -v .
 
 ### Pull requests
 
-The `main` branch accepts changes only through pull requests. The [CI workflow](.github/workflows/ci.yml) runs the type check, the frontend build, `gofmt`, `go vet` and the Go tests on each pull request, and a pull request can merge only when they pass. Pull requests merge with squash or rebase, so the history of `main` stays linear.
+The `main` branch accepts changes only through pull requests. The [CI workflow](.github/workflows/ci.yml) runs the type check, the frontend tests, the frontend build, `gofmt`, `go vet` and the Go tests on each pull request, and a pull request can merge only when they pass. Pull requests merge with squash or rebase, so the history of `main` stays linear.
 
 [Dependabot](.github/dependabot.yml) opens pull requests for new versions of the Go modules, the npm packages and the GitHub Actions every Monday. It waits 7 days after a release before it proposes it. Dependabot also opens pull requests for security fixes at once.
 
@@ -181,7 +183,8 @@ To get a DMG without a release, run the workflow by hand (**Actions > Release > 
 ## How it works
 
 - Bunting reads kubeconfig files with client-go. It never writes to them.
-- Lists use the `Table` format of the API server. Watches send changes to the window in batches every 120 ms.
+- Lists use the `Table` format of the API server, in pages of 500 objects. Watches send changes to the window in batches every 120 ms, and the window applies them at most one time for each frame.
+- Log streams send lines in batches every 50 ms. The window parses them in small parts so that it stays smooth.
 - Settings are in `~/Library/Application Support/Bunting/settings.json`.
 
 | Path | Contents |

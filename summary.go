@@ -106,14 +106,17 @@ func (a *App) ResourceSummary(ctxName string) (*Summary, error) {
 		mErr       error
 		wg         sync.WaitGroup
 	)
+	// Resource version "0" lets the API server answer from its cache. The
+	// data can be a few seconds old, which is good for this page, and the
+	// server does not read all pods from etcd for each refresh.
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		nodes, nErr = cl.cs.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+		nodes, nErr = cl.cs.CoreV1().Nodes().List(ctx, metav1.ListOptions{ResourceVersion: "0"})
 	}()
 	go func() {
 		defer wg.Done()
-		pods, pErr = cl.cs.CoreV1().Pods("").List(ctx, metav1.ListOptions{FieldSelector: "status.phase!=Succeeded,status.phase!=Failed"})
+		pods, pErr = cl.cs.CoreV1().Pods("").List(ctx, metav1.ListOptions{ResourceVersion: "0", FieldSelector: "status.phase!=Succeeded,status.phase!=Failed"})
 	}()
 	go func() {
 		defer wg.Done()
