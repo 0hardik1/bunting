@@ -69,6 +69,19 @@
   </div>
 {/snippet}
 
+<!-- One cell of a node row. The value goes below the bar, and next to the
+     bar only when the cell is wide enough for all three parts. -->
+{#snippet cell(used: number, total: number, fmt: Fmt)}
+  {@const p = pct(used, total)}
+  <span class="cell">
+    <span class="c">
+      <span class="c-p num">{total ? `${Math.round(p)}%` : ''}</span>
+      <span class="m-bar"><span class="m-fill" class:hi={p >= 85} class:mid={p >= 65 && p < 85} style="width:{p}%"></span></span>
+      <span class="c-v num" title="{fmt(used)} / {fmt(total)}">{fmt(used)} <span class="m-t">/ {fmt(total)}</span></span>
+    </span>
+  </span>
+{/snippet}
+
 <div class="page">
   <header class="bar drag">
     <div class="title"><h1>Capacity</h1><span class="sub">Requests and limits from pod specs, usage from metrics-server</span></div>
@@ -119,22 +132,34 @@
 
       <section class="panel nodes">
         <h3>Nodes</h3>
-        <div class="n-head">
-          <span>Name</span><span>CPU requested</span><span>Memory requested</span><span>Pods</span>
-          {#if s.metricsAvailable}<span>CPU used</span><span>Memory used</span>{/if}
+        <!-- The header and the rows are in one box that scrolls sideways
+             when the window is too narrow for all columns. -->
+        <div class="n-scroll">
+          <div class="n-table" class:met={s.metricsAvailable}>
+            <div class="n-head">
+              <span>Name</span><span>CPU requested</span><span>Memory requested</span><span>Pods</span>
+              {#if s.metricsAvailable}<span>CPU used</span><span>Memory used</span>{/if}
+            </div>
+            {#each s.nodes as n (n.name)}
+              <!-- The host part of a node name tells the nodes apart, so
+                   the domain part is cut first when the column is narrow. -->
+              {@const dot = n.name.indexOf('.')}
+              <button class="n-row" onclick={() => app.openObject(ctx, 'nodes', '', n.name)}>
+                <span class="n-name" title={n.name}
+                  ><span class="dot {n.ready ? 'ok' : 'err'}"></span><span class="n-full"
+                    ><span class="n-text">{dot > 0 ? n.name.slice(0, dot) : n.name}</span>{#if dot > 0}<span class="n-dom">{n.name.slice(dot)}</span>{/if}</span
+                  >{#if n.roles}<span class="muted">{n.roles}</span>{/if}</span>
+                {@render cell(n.cpu.requests, n.cpu.allocatable, cores)}
+                {@render cell(n.memory.requests, n.memory.allocatable, bytes)}
+                {@render cell(n.pods.requests, n.pods.allocatable, num)}
+                {#if s.metricsAvailable}
+                  {@render cell(n.cpu.usage, n.cpu.capacity, cores)}
+                  {@render cell(n.memory.usage, n.memory.capacity, bytes)}
+                {/if}
+              </button>
+            {/each}
+          </div>
         </div>
-        {#each s.nodes as n (n.name)}
-          <button class="n-row" class:met={s.metricsAvailable} onclick={() => app.openObject(ctx, 'nodes', '', n.name)}>
-            <span class="n-name"><span class="dot {n.ready ? 'ok' : 'err'}"></span>{n.name} <span class="muted">{n.roles}</span></span>
-            {@render meter('', n.cpu.requests, n.cpu.allocatable, cores)}
-            {@render meter('', n.memory.requests, n.memory.allocatable, bytes)}
-            {@render meter('', n.pods.requests, n.pods.allocatable, num)}
-            {#if s.metricsAvailable}
-              {@render meter('', n.cpu.usage, n.cpu.capacity, cores)}
-              {@render meter('', n.memory.usage, n.memory.capacity, bytes)}
-            {/if}
-          </button>
-        {/each}
       </section>
     {/if}
   </div>
@@ -273,16 +298,44 @@
   .nodes {
     margin-top: 12px;
   }
+  /* The node table. Each column is as wide as its cell needs at least
+     (--cell), so a value never goes into the next column. A window that
+     is too narrow for all columns scrolls the table sideways, and the
+     names stay in view. */
+  .n-scroll {
+    overflow-x: auto;
+  }
+  .n-table {
+    --name: 190px;
+    --cell: 118px;
+    --gap: 14px;
+    min-width: calc(var(--name) + 3 * (var(--cell) + var(--gap)));
+  }
+  .n-table.met {
+    min-width: calc(var(--name) + 5 * (var(--cell) + var(--gap)));
+  }
   .n-head,
   .n-row {
     display: grid;
-    grid-template-columns: minmax(180px, 1.2fr) repeat(3, minmax(150px, 1fr));
-    gap: 18px;
+    grid-template-columns: minmax(var(--name), 1.4fr) repeat(3, minmax(calc(var(--cell) + var(--gap)), 1fr));
     align-items: center;
   }
-  .n-row.met,
-  .nodes:has(.n-row.met) .n-head {
-    grid-template-columns: minmax(180px, 1.2fr) repeat(5, minmax(130px, 1fr));
+  .met .n-head,
+  .met .n-row {
+    grid-template-columns: minmax(var(--name), 1.4fr) repeat(5, minmax(calc(var(--cell) + var(--gap)), 1fr));
+  }
+  /* The space between two columns is in the cells, not between them, so
+     that the name column hides what scrolls below it. */
+  .n-head span + span,
+  .cell {
+    padding-left: var(--gap);
+  }
+  .n-head span:first-child,
+  .n-name {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--surface);
   }
   .n-head {
     padding: 0 0 6px;
@@ -290,9 +343,14 @@
     font-size: var(--fs-sm);
     border-bottom: 1px solid var(--line-soft);
   }
+  .n-head span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .n-row {
     width: 100%;
-    padding: 6px 0;
+    padding: 7px 0;
     border-bottom: 1px solid var(--line-soft);
     text-align: left;
   }
@@ -302,17 +360,72 @@
   .n-row:hover {
     background: var(--hover);
   }
-  .n-row .m {
-    grid-template-columns: 0 34px minmax(40px, 1fr) auto;
-    gap: 8px;
+  .n-row:hover .n-name {
+    background:
+      linear-gradient(var(--hover), var(--hover)),
+      var(--surface);
   }
   .n-name {
+    align-self: stretch;
     display: flex;
     align-items: center;
     gap: 8px;
+    min-width: 0;
     font-weight: 500;
-    overflow: hidden;
     white-space: nowrap;
+  }
+  /* The host part gets the width that it needs, and the domain part gets
+     what stays. */
+  .n-full {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+    min-width: 0;
+  }
+  .n-text,
+  .n-dom {
+    min-width: 0;
+    overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .n-name .muted {
+    flex: none;
+    font-weight: 400;
+  }
+  /* The cell is a container: its own width decides where the value goes. */
+  .cell {
+    display: block;
+    min-width: 0;
+    container-type: inline-size;
+  }
+  .c {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr);
+    gap: 3px 8px;
+    align-items: center;
+  }
+  .c-p {
+    font-weight: 500;
+  }
+  .c-v {
+    grid-column: 1 / -1;
+    color: var(--text-2);
+    font-size: var(--fs-sm);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  @container (min-width: 230px) {
+    .c {
+      grid-template-columns: 34px minmax(40px, 1fr) minmax(128px, auto);
+    }
+    .c-p {
+      text-align: right;
+    }
+    .c-v {
+      grid-column: auto;
+      color: inherit;
+      font-size: inherit;
+      text-align: right;
+    }
   }
 </style>

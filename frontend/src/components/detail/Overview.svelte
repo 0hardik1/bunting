@@ -2,7 +2,7 @@
   import Meta from './Meta.svelte'
   import Conditions from './Conditions.svelte'
   import Tree from './Tree.svelte'
-  import PodList from './PodList.svelte'
+  import NamespaceObjects from './NamespaceObjects.svelte'
   import PodOverview from './PodOverview.svelte'
   import WorkloadOverview from './WorkloadOverview.svelte'
   import NetOverview from './NetOverview.svelte'
@@ -56,7 +56,7 @@
   let recentWarnings = $derived(events.filter((e) => e.object?.type === 'Warning').slice(0, 5))
 </script>
 
-<Meta {ctx} {obj} />
+<Meta {ctx} {obj} managed={row.managed} />
 
 {#if recentWarnings.length && k !== 'events'}
   <section class="d-sec warnbox">
@@ -86,7 +86,7 @@
       {/if}
     {/each}
   </section>
-  <PodList {ctx} namespace={obj.metadata.name} title="Pods in this namespace" />
+  <NamespaceObjects {ctx} namespace={obj.metadata.name} />
 {:else if k === CRD}
   <section class="d-sec facts">
     <div class="fact"><span class="l">Group</span><span class="v mono">{obj.spec?.group}</span></div>

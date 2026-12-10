@@ -55,6 +55,14 @@
   --y-bool: #f29ec4;
   --y-punct: #7b818c;
   --y-comment: #646a74;
+  /* One color for each field manager of an object. These are not status
+     colors, so they stay away from the green, the yellow and the red. */
+  --m0: #78aeff;
+  --m1: #c49cff;
+  --m2: #5fd0c4;
+  --m3: #f29ec4;
+  --m4: #e9a06a;
+  --m5: #b4bcc8;
 }
 
 [data-theme='light'] {
@@ -93,6 +101,12 @@
   --y-bool: #b3307a;
   --y-punct: #8a8f97;
   --y-comment: #9aa0a8;
+  --m0: #1d5fd1;
+  --m1: #7c4fd8;
+  --m2: #0f8f86;
+  --m3: #c2418a;
+  --m4: #b8641c;
+  --m5: #6b7280;
 }
 
 * {

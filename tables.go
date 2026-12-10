@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,7 +65,29 @@ type Row struct {
 	// only the fields that the UI shows.
 	Object any    `json:"object,omitempty"`
 	YAML   string `json:"yaml,omitempty"`
-	rv     string
+	// Managed comes with YAML: the managers of the labels and annotations.
+	Managed *Managed `json:"managed,omitempty"`
+	rv      string
+}
+
+// FieldManager is one entry of metadata.managedFields: a client that set
+// fields of the object. Operation is "Apply" (server-side apply) or
+// "Update" (all other writes). Time is the last write of this manager to
+// the object, not the time of each field.
+type FieldManager struct {
+	Manager     string `json:"manager"`
+	Operation   string `json:"operation"`
+	Subresource string `json:"subresource,omitempty"`
+	Time        string `json:"time,omitempty"`
+}
+
+// Managed tells which managers own the labels and the annotations of an
+// object. The numbers are indexes of Managers. Two managers can own the
+// same key, and a key can have no manager.
+type Managed struct {
+	Managers    []FieldManager   `json:"managers"`
+	Labels      map[string][]int `json:"labels,omitempty"`
+	Annotations map[string][]int `json:"annotations,omitempty"`
 }
 
 type TableResult struct {
@@ -77,6 +100,9 @@ type TableResult struct {
 	// that Rows has only the first ones.
 	Truncated bool `json:"truncated,omitempty"`
 	rv        string
+	// remaining is the number of objects on the pages after this one, if
+	// the server told it. Zero: there are none, or the number is not known.
+	remaining int64
 }
 
 // SubEvent is sent with the "sub" event name. Reset replaces all rows.
@@ -166,6 +192,9 @@ func (cl *Cluster) listPage(ctx context.Context, k Kind, req TableRequest, cont 
 		return nil, "", fmt.Errorf("the server did not return a table: %v", err)
 	}
 	res := &TableResult{Context: req.Context, Key: req.Key, Namespace: req.Namespace, rv: t.ResourceVersion}
+	if t.RemainingItemCount != nil {
+		res.remaining = *t.RemainingItemCount
+	}
 	res.Columns = convertColumns(t.ColumnDefinitions)
 	res.Rows = make([]Row, 0, len(t.Rows))
 	for _, r := range t.Rows {
@@ -317,6 +346,11 @@ func convertRow(r metav1.TableRow, req TableRequest) Row {
 		var obj map[string]any
 		if err := json.Unmarshal(raw, &obj); err == nil {
 			row.setMetaFromMap(obj)
+			if req.YAML {
+				// The page of one object. cleanObject removes managedFields,
+				// so read them first.
+				row.Managed = fieldManagers(obj)
+			}
 			cleanObject(obj, req.Reveal)
 			row.Object = obj
 			if req.YAML {
@@ -378,8 +412,57 @@ func (row *Row) setMetaFromMap(obj map[string]any) {
 	}
 }
 
-// cleanObject removes managedFields, which are long and rarely useful, and
-// masks Secret values unless reveal is true.
+// fieldManagers reads metadata.managedFields: who owns each label and each
+// annotation. An entry lists the fields of its manager as a tree of keys:
+//
+//	{"f:metadata": {"f:labels": {".": {}, "f:app": {}}}}
+//
+// Here the manager owns the label "app". The key "." is the map itself.
+// The result has only the managers that own a label or an annotation. It
+// is nil if there is none.
+func fieldManagers(obj map[string]any) *Managed {
+	md, _ := obj["metadata"].(map[string]any)
+	entries, _ := md["managedFields"].([]any)
+	out := &Managed{}
+	for _, e := range entries {
+		entry, _ := e.(map[string]any)
+		fields, _ := entry["fieldsV1"].(map[string]any)
+		meta, _ := fields["f:metadata"].(map[string]any)
+		idx := -1
+		collect := func(group string, into *map[string][]int) {
+			keys, _ := meta[group].(map[string]any)
+			for k := range keys {
+				name, ok := strings.CutPrefix(k, "f:")
+				if !ok {
+					continue
+				}
+				if idx < 0 {
+					fm := FieldManager{}
+					fm.Manager, _ = entry["manager"].(string)
+					fm.Operation, _ = entry["operation"].(string)
+					fm.Subresource, _ = entry["subresource"].(string)
+					fm.Time, _ = entry["time"].(string)
+					out.Managers = append(out.Managers, fm)
+					idx = len(out.Managers) - 1
+				}
+				if *into == nil {
+					*into = map[string][]int{}
+				}
+				(*into)[name] = append((*into)[name], idx)
+			}
+		}
+		collect("f:labels", &out.Labels)
+		collect("f:annotations", &out.Annotations)
+	}
+	if len(out.Managers) == 0 {
+		return nil
+	}
+	return out
+}
+
+// cleanObject removes managedFields, which are long (the page of an object
+// shows a summary of them, see fieldManagers), and masks Secret values
+// unless reveal is true.
 func cleanObject(obj map[string]any, reveal bool) {
 	if md, ok := obj["metadata"].(map[string]any); ok {
 		delete(md, "managedFields")

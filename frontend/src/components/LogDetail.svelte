@@ -1,8 +1,8 @@
 <script lang="ts">
   import JsonTree from './JsonTree.svelte'
   import { copyText } from '../lib/api'
-  import { toJson } from '../lib/json'
-  import { FIRST_CHILDREN, countRows, type TreeState } from '../lib/jsontree.svelte'
+  import { countRows, toJson } from '../lib/json'
+  import { FIRST_CHILDREN, type TreeState } from '../lib/jsontree.svelte'
   import { OPEN_TEXT_CHARS, lineText, lineValue, type LogRecord } from '../lib/logparse'
 
   // The open part of a log line: all fields of the line as a tree, or all

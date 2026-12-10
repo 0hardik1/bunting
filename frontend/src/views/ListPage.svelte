@@ -6,7 +6,7 @@
   import EventsTable from '../components/EventsTable.svelte'
   import { acquire, release, type LiveTable } from '../lib/livetable.svelte'
   import { KIND_DOCS } from '../lib/kinddocs'
-  import { age, cellText } from '../lib/format'
+  import { age, cellText, columnLabel } from '../lib/format'
   import { isDone, rowTone, toneFor } from '../lib/status'
   import { RowFilter, RowSorter, sortValue, type SortValue } from '../lib/tablesort'
   import { app } from '../lib/state.svelte'
@@ -17,13 +17,6 @@
   let kind = $derived(info.kinds.find((k) => k.key === route.key))
   let ns = $derived(kind?.namespaced ? app.namespace(route.ctx) : '')
 
-  // CRD printer columns often come in capitals ("READY", "MESSAGE"). Show them in
-  // sentence case like the built-in columns, but keep short acronyms.
-  const ACRONYMS = new Set(['CIDR', 'CIDRS', 'FQDN', 'UUID', 'ARN', 'HTTP', 'HTTPS'])
-  function headerLabel(n: string): string {
-    if (/[a-z]/.test(n) || n.length <= 3 || ACRONYMS.has(n)) return n
-    return n.charAt(0) + n.slice(1).toLowerCase()
-  }
   let isEvents = $derived(route.key === 'events')
 
   let table = $state<LiveTable | null>(null)
@@ -84,7 +77,7 @@
         const numeric = c.type === 'integer' || c.type === 'number'
         out.push({
           id: 'c' + i,
-          label: headerLabel(c.name),
+          label: columnLabel(c.name),
           idx: i,
           type: 'cell',
           width: measure(c.name, (r) => cellText(r.cells[i]), 56, 380),
@@ -216,6 +209,22 @@
 
 <div class="page">
   <header class="bar drag">
+    <!-- The filter comes first, then the name of the list that it filters. -->
+    <label class="field filter no-drag" title="Text matches name, namespace and columns. Use key=value or key!=value to match labels.">
+      <Icon name="filter" size={13} />
+      <input bind:this={filterEl} bind:value={filter} placeholder={kind ? `Filter ${kind.label.toLowerCase()}` : 'Filter'} spellcheck="false" autocomplete="off" />
+      {#if filter}
+        <button class="x" onclick={() => (filter = '')} title="Clear"><Icon name="x" size={12} /></button>
+      {:else}
+        <span class="kbd">/</span>
+      {/if}
+    </label>
+    <span class="live" title={table?.status === 'live' ? 'Live: changes appear as they happen' : table?.error || ''}>
+      {#if table?.status === 'loading'}<span class="spinner"></span>
+      {:else if table?.status === 'live'}<span class="dot ok"></span>
+      {:else if table?.status === 'reconnecting'}<span class="dot warn pulse"></span>
+      {:else}<span class="dot err"></span>{/if}
+    </span>
     <div class="title">
       <h1>{kind?.label ?? route.key}</h1>
       {#if table?.loaded}
@@ -232,24 +241,9 @@
     </div>
     <div class="tools no-drag">
       {#if kind?.namespaced}<NamespacePicker ctx={route.ctx} />{/if}
-      <label class="field filter" title="Text matches name, namespace and columns. Use key=value or key!=value to match labels.">
-        <Icon name="filter" size={13} />
-        <input bind:this={filterEl} bind:value={filter} placeholder="Filter" spellcheck="false" autocomplete="off" />
-        {#if filter}
-          <button class="x" onclick={() => (filter = '')} title="Clear"><Icon name="x" size={12} /></button>
-        {:else}
-          <span class="kbd">/</span>
-        {/if}
-      </label>
       {#if !isEvents && table && table.columns.some((c) => c.priority > 0)}
         <button class="btn ghost" class:on={wide} onclick={() => (wide = !wide)} title="Show more columns">Wide</button>
       {/if}
-      <span class="live" title={table?.status === 'live' ? 'Live: changes appear as they happen' : table?.error || ''}>
-        {#if table?.status === 'loading'}<span class="spinner"></span>
-        {:else if table?.status === 'live'}<span class="dot ok"></span>
-        {:else if table?.status === 'reconnecting'}<span class="dot warn pulse"></span>
-        {:else}<span class="dot err"></span>{/if}
-      </span>
     </div>
   </header>
 
@@ -358,9 +352,24 @@
     flex: none;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 16px;
+    gap: 10px;
     padding: 0 14px 0 20px;
+  }
+  .filter {
+    flex: 0 1 250px;
+    min-width: 130px;
+  }
+  .x {
+    display: grid;
+    place-items: center;
+    color: var(--text-3);
+  }
+  .live {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 14px;
+    margin-left: 4px;
   }
   .title {
     display: flex;
@@ -390,22 +399,11 @@
     white-space: nowrap;
   }
   .tools {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 8px;
-  }
-  .filter {
-    width: 220px;
-  }
-  .x {
-    display: grid;
-    place-items: center;
-    color: var(--text-3);
-  }
-  .live {
-    display: grid;
-    place-items: center;
-    width: 18px;
+    margin-left: auto;
   }
   .about {
     display: flex;
