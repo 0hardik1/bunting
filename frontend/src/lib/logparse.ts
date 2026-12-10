@@ -14,6 +14,8 @@ export type Level = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | ''
 export interface LogRecord {
   id: number
   container: string
+  // The pod, in the logs of many pods. If not, it is empty.
+  pod: string
   // The line without the kubelet timestamp. It can have ANSI color codes.
   raw: string
   // The line without ANSI codes. It is the same string as raw when the line
@@ -310,7 +312,7 @@ function exactInteger(text: string, key: string, v: number): string {
 
 let seq = 0
 
-export function parseLine(container: string, line: string, cut = false): LogRecord {
+export function parseLine(container: string, line: string, cut = false, pod = ''): LogRecord {
   let ts = 0
   let tsText = ''
   let body = line
@@ -362,6 +364,7 @@ export function parseLine(container: string, line: string, cut = false): LogReco
   const rec: LogRecord = {
     id: ++seq,
     container,
+    pod,
     raw: body,
     text: clean,
     ts,
@@ -381,9 +384,10 @@ export function parseLine(container: string, line: string, cut = false): LogReco
   return rec
 }
 
-// A line that Bunting adds to the list, for example to show a gap.
-export function noteLine(text: string): LogRecord {
-  return { id: ++seq, container: '', raw: text, text, ts: 0, tsText: '', level: '', msg: text, more: 0, breaks: 0, fields: [], rest: 0, count: 0, len: text.length, format: 'note' }
+// A line that Bunting adds to the list, for example to show a gap. A note
+// with the level info tells of a usual event, such as a new pod.
+export function noteLine(text: string, level: Level = ''): LogRecord {
+  return { id: ++seq, container: '', pod: '', raw: text, text, ts: 0, tsText: '', level, msg: text, more: 0, breaks: 0, fields: [], rest: 0, count: 0, len: text.length, format: 'note' }
 }
 
 // True if the user can open the line to see more than the summary shows.

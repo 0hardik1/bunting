@@ -4,6 +4,7 @@ import type {
   ContextList,
   LogEvent,
   LogRequest,
+  LogSource,
   NamespaceObjects,
   ProbeResult,
   SearchItem,
@@ -44,6 +45,7 @@ export const api = {
   getYAML: (ctx: string, key: string, ns: string, name: string, reveal: boolean): Promise<string> =>
     app().GetYAML(ctx, key, ns, name, reveal),
   startLogs: (req: LogRequest): Promise<string> => app().StartLogs(req),
+  addLogs: (id: string, sources: LogSource[]): Promise<void> => app().AddLogs(id, sources),
   stopLogs: (id: string): Promise<void> => app().StopLogs(id),
   saveText: (name: string, content: string): Promise<string> => app().SaveText(name, content),
   summary: (ctx: string): Promise<Summary> => app().ResourceSummary(ctx),

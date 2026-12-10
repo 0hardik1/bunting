@@ -141,11 +141,30 @@ export interface SubResult {
   partial?: boolean
 }
 
+// One container of one pod, in a log stream of many pods.
+export interface LogSource {
+  pod: string
+  container: string
+  // Comes back in the end notice of the source.
+  key: string
+  // Read all lines of the container, and not only the last tailLines.
+  all?: boolean
+  // The reader of this container stopped while the container ran. Read the
+  // lines after the last line that the stream got from it.
+  resume?: boolean
+}
+
+// The logs of one pod (pod and containers), or of the containers of many
+// pods (sources).
 export interface LogRequest {
   context: string
   namespace: string
   pod: string
   containers: string[]
+  sources?: LogSource[]
+  // The stream stays open when it has no readers, and addLogs can add
+  // readers to it.
+  open?: boolean
   previous: boolean
   tailLines: number
   follow: boolean
@@ -153,12 +172,17 @@ export interface LogRequest {
 
 export interface LogEvent {
   id: string
-  // cut: the line was too long and t has only its start.
-  lines?: { c: string; t: string; cut?: boolean }[]
+  // p: the pod, in a stream of many pods. cut: the line was too long and t
+  // has only its start.
+  lines?: { p?: string; c: string; t: string; cut?: boolean }[]
   // Lines that the backend dropped before these lines, because they
   // arrived faster than the UI can show them.
   skipped?: number
+  // The container of a reader that stopped. In a stream of many pods, pod
+  // and source tell which reader it was.
   ended?: string
+  pod?: string
+  source?: string
   error?: string
   completed?: boolean
 }

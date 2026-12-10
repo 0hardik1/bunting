@@ -7,6 +7,7 @@
   import { acquire, release, type LiveTable } from '../lib/livetable.svelte'
   import { age } from '../lib/format'
   import { copyText } from '../lib/api'
+  import { LOG_WORKLOADS } from '../lib/logsources'
   import { app } from '../lib/state.svelte'
   import type { ClusterInfo, ClusterRoute } from '../lib/types'
 
@@ -49,9 +50,11 @@
   let warnCount = $derived(evTable?.rows.filter((r) => r.object?.type === 'Warning').length ?? 0)
 
   let isPod = $derived(kind?.key === 'pods')
+  // A workload shows the logs of all its pods together.
+  let isWorkload = $derived(LOG_WORKLOADS.includes(kind?.key ?? ''))
   let tabs = $derived([
     { id: 'overview', label: 'Overview' },
-    ...(isPod ? [{ id: 'logs', label: 'Logs' }] : []),
+    ...(isPod || isWorkload ? [{ id: 'logs', label: 'Logs' }] : []),
     { id: 'yaml', label: 'YAML' },
     ...(kind?.key !== 'events' ? [{ id: 'events', label: 'Events' }] : []),
   ])
@@ -143,6 +146,8 @@
         onreveal={(v) => (reveal = v)} />
     {:else if tab === 'logs' && isPod}
       <LogView ctx={route.ctx} pod={obj} initial={route.container} initialPrevious={route.previous} />
+    {:else if tab === 'logs' && isWorkload}
+      <LogView ctx={route.ctx} workload={obj} kindKey={kind.key} initial={route.container} />
     {:else if tab === 'events'}
       <EventsTable ctx={route.ctx} rows={evTable?.rows ?? []} showNamespace={false} showObject={false} loading={!evTable?.loaded} />
     {:else}

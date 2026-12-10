@@ -6,6 +6,7 @@
   import EventsTable from '../components/EventsTable.svelte'
   import { acquire, release, type LiveTable } from '../lib/livetable.svelte'
   import { KIND_DOCS } from '../lib/kinddocs'
+  import { LOG_WORKLOADS } from '../lib/logsources'
   import { age, cellText, columnLabel } from '../lib/format'
   import { isDone, rowTone, toneFor } from '../lib/status'
   import { RowFilter, RowSorter, sortValue, type SortValue } from '../lib/tablesort'
@@ -312,10 +313,10 @@
             {/if}
           {/each}
           <span class="td act">
-            {#if kind.key === 'pods'}
+            {#if kind.key === 'pods' || LOG_WORKLOADS.includes(kind.key)}
               <button
                 class="icon-btn mini"
-                title="Logs"
+                title={kind.key === 'pods' ? 'Logs' : 'Logs of all pods'}
                 onclick={(e) => {
                   e.stopPropagation()
                   open(r, 'logs')
