@@ -74,14 +74,6 @@ export function filterTextOf(v: unknown, max = 200): string {
   return s.length > 2 && s.startsWith('/') && s.endsWith('/') ? s.slice(0, -1) : s
 }
 
-// True if a string looks like a JSON document.
-export function looksLikeJson(s: string): boolean {
-  if (s.length < 2) return false
-  const a = s.charCodeAt(0)
-  const b = s.charCodeAt(s.length - 1)
-  return (a === 123 && b === 125) || (a === 91 && b === 93)
-}
-
 // A value in a few characters, for the summary of a closed node.
 export function brief(v: unknown, max = 24): string {
   if (typeof v === 'string') return JSON.stringify(v.length > max ? v.slice(0, max) + '…' : v)
@@ -92,29 +84,6 @@ export function brief(v: unknown, max = 24): string {
     return '{}'
   }
   return String(v)
-}
-
-// The number of rows that a tree with all nodes open has. A node shows at
-// most cap children. The count stops at limit.
-export function countRows(v: unknown, limit: number, cap: number): number {
-  let n = 0
-  const walk = (x: unknown) => {
-    if (++n >= limit || x === null || typeof x !== 'object') return
-    let i = 0
-    if (Array.isArray(x)) {
-      for (const y of x) {
-        if (i++ >= cap || n >= limit) return
-        walk(y)
-      }
-    } else {
-      for (const k in x) {
-        if (i++ >= cap || n >= limit) return
-        walk((x as Record<string, unknown>)[k])
-      }
-    }
-  }
-  walk(v)
-  return n
 }
 
 // The children of a node that are in view at first.

@@ -115,6 +115,77 @@ func TestConvertRowSecretStaysMasked(t *testing.T) {
 	}
 }
 
+// The page of an object tells who manages each label and annotation. The
+// object and its YAML stay without managedFields.
+func TestConvertRowFieldManagers(t *testing.T) {
+	raw := `{
+		"kind": "Deployment", "apiVersion": "apps/v1",
+		"metadata": {"name": "web", "namespace": "shop", "uid": "d-1",
+			"labels": {"app": "web", "team": "shop", "old": "1"},
+			"annotations": {"deployment.kubernetes.io/revision": "7", "note": "x"},
+			"managedFields": [
+				{"manager": "helm", "operation": "Update", "apiVersion": "apps/v1", "time": "2026-12-01T10:00:00Z", "fieldsType": "FieldsV1",
+					"fieldsV1": {"f:metadata": {"f:labels": {".": {}, "f:app": {}, "f:team": {}}, "f:annotations": {".": {}, "f:note": {}}}, "f:spec": {"f:replicas": {}}}},
+				{"manager": "kubelet", "operation": "Update", "time": "2026-12-02T10:00:00Z",
+					"fieldsV1": {"f:status": {"f:replicas": {}}}},
+				{"manager": "argocd-controller", "operation": "Apply", "time": "2026-12-03T10:00:00Z",
+					"fieldsV1": {"f:metadata": {"f:labels": {"f:team": {}}}}},
+				{"manager": "kube-controller-manager", "operation": "Update", "subresource": "status", "time": "2026-12-04T10:00:00Z",
+					"fieldsV1": {"f:metadata": {"f:annotations": {"f:deployment.kubernetes.io/revision": {}}}}}
+			]},
+		"spec": {"replicas": 3}}`
+	row := convertRow(tableRow([]any{"web"}, raw), TableRequest{Key: "deployments.apps", IncludeObject: true, YAML: true})
+	m := row.Managed
+	if m == nil {
+		t.Fatal("the page of an object needs the field managers")
+	}
+	// kubelet owns no label and no annotation, so it is not in the result.
+	want := []FieldManager{
+		{Manager: "helm", Operation: "Update", Time: "2026-12-01T10:00:00Z"},
+		{Manager: "argocd-controller", Operation: "Apply", Time: "2026-12-03T10:00:00Z"},
+		{Manager: "kube-controller-manager", Operation: "Update", Subresource: "status", Time: "2026-12-04T10:00:00Z"},
+	}
+	if len(m.Managers) != len(want) {
+		t.Fatalf("managers: %+v", m.Managers)
+	}
+	for i, w := range want {
+		if m.Managers[i] != w {
+			t.Errorf("manager %d: got %+v, want %+v", i, m.Managers[i], w)
+		}
+	}
+	owners := func(got []int, want ...int) bool {
+		if len(got) != len(want) {
+			return false
+		}
+		for i := range got {
+			if got[i] != want[i] {
+				return false
+			}
+		}
+		return true
+	}
+	// Two managers own "team". No manager owns "old".
+	if !owners(m.Labels["app"], 0) || !owners(m.Labels["team"], 0, 1) || len(m.Labels) != 2 {
+		t.Errorf("labels: %v", m.Labels)
+	}
+	if !owners(m.Annotations["note"], 0) || !owners(m.Annotations["deployment.kubernetes.io/revision"], 2) || len(m.Annotations) != 2 {
+		t.Errorf("annotations: %v", m.Annotations)
+	}
+	if _, ok := row.Object.(map[string]any)["metadata"].(map[string]any)["managedFields"]; ok || strings.Contains(row.YAML, "managedFields") {
+		t.Error("managedFields must not be in the object or in its YAML")
+	}
+
+	// A row of a list does not carry the managers.
+	if list := convertRow(tableRow([]any{"web"}, raw), TableRequest{Key: "deployments.apps", IncludeObject: true}); list.Managed != nil {
+		t.Error("a row of a list must not have the field managers")
+	}
+	// An object without managedFields has none.
+	bare := `{"kind": "ConfigMap", "apiVersion": "v1", "metadata": {"name": "c", "namespace": "n", "uid": "u", "labels": {"a": "b"}}}`
+	if row := convertRow(tableRow(nil, bare), TableRequest{Key: "configmaps", IncludeObject: true, YAML: true}); row.Managed != nil {
+		t.Errorf("got %+v for an object without managedFields", row.Managed)
+	}
+}
+
 // fakeCluster returns an App that talks to an HTTP test server.
 func fakeCluster(t *testing.T, h http.Handler) (*App, chan any) {
 	t.Helper()

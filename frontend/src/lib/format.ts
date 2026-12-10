@@ -64,6 +64,16 @@ export function cellText(v: unknown): string {
   return String(v)
 }
 
+// Printer columns of custom resources often come in capitals ("READY",
+// "MESSAGE"). Show them in sentence case like the built-in columns, but
+// keep short acronyms.
+const ACRONYMS = new Set(['CIDR', 'CIDRS', 'FQDN', 'UUID', 'ARN', 'HTTP', 'HTTPS'])
+
+export function columnLabel(n: string): string {
+  if (/[a-z]/.test(n) || n.length <= 3 || ACRONYMS.has(n)) return n
+  return n.charAt(0) + n.slice(1).toLowerCase()
+}
+
 // A LabelSelector object as the string form that the API accepts.
 export function selectorString(sel: any): string {
   if (!sel) return ''

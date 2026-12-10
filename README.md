@@ -84,6 +84,8 @@ You do this only one time. Updates that you download later need the same step.
   - Deployments, StatefulSets, DaemonSets, Jobs and CronJobs: replicas, strategy, owned ReplicaSets or Jobs, and their pods.
   - Services and Ingresses: ports, rules and the pods behind them.
   - NetworkPolicies: the rules as plain sentences.
+  - Namespaces: the objects of all kinds in the namespace, in one section for each kind. Each section shows a count, and you can open it, filter it, or go to the full list.
+- Each overview shows the labels and the annotations of the object. A colored dot shows which field manager set a label or an annotation (from `metadata.managedFields`), and a list below gives each manager with its operation and the time of its last write. A long annotation shows its first lines, and an annotation that holds JSON can show as a tree.
   - Roles and bindings: who has a role, and what a service account can do.
 - **YAML**: syntax colors, line numbers, indent guides and find. Secret values stay hidden until you click **Show values**.
 - **Events**: the events of the object, live.
@@ -101,7 +103,7 @@ You do this only one time. Updates that you download later need the same step.
 
 - Follow the logs of one container or all containers of a pod. Show the logs of the previous container after a crash.
 - Bunting reads JSON logs (zap, logrus, pino, slog, ECS), logfmt, klog, zerolog and zap console output, and HTTP access logs. There are three formats: **Compact** shows each line as one short row with the level, the message and the first fields. **Expanded** opens all lines. **Raw** shows the text as the container wrote it.
-- Click a line to open it. A JSON line opens as a tree: objects and arrays are collapsed, and you can open them one at a time or all together. You can copy a value or the full JSON, and filter the logs by a value.
+- Click a line to open it. A JSON line opens as a tree: objects and arrays are collapsed, and you can open them one at a time or all together. You can copy a value or the full JSON, and filter the logs by a value. If a text value holds a correct JSON document (a request body, for example), it also shows as a tree. Click **JSON** to see the text again.
 - The view keeps the last 20,000 lines. While you read older lines, no line goes away. If a container writes lines faster than Bunting can show them, a note shows how many lines are not there. A line longer than 1 MB is cut.
 - Filter by text or by a regular expression (`/timeout|refused/`). Show only warnings and errors.
 - Save the logs to a file.
@@ -195,6 +197,7 @@ To get a DMG without a release, run the workflow by hand (**Actions > Release > 
 | `tables.go` | Lists, watches, YAML, secret masking |
 | `logs.go` | Log streams, save to file |
 | `summary.go` | Capacity summary, search index |
+| `namespace.go` | The objects of all kinds in one namespace |
 | `settings.go`, `env.go` | Settings file, login shell environment |
 | `frontend/src/views` | Start screen, rail, sidebar, health, capacity, list and object pages |
 | `frontend/src/components` | Search, context switcher, YAML view, log view, dialogs, overviews for each kind (`detail/`) |

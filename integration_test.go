@@ -90,3 +90,36 @@ func TestIntegrationSummary(t *testing.T) {
 	}
 	t.Logf("search index: %d items", len(idx))
 }
+
+// The scan of a namespace and the field managers of an object, from a real
+// API server.
+func TestIntegrationNamespaceObjects(t *testing.T) {
+	a, name := itContext(t)
+	if _, err := a.Connect(name, false); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	res, err := a.NamespaceObjects(name, "kube-system")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("kube-system: %d kinds scanned in %v", res.Scanned, time.Since(start))
+	for _, k := range res.Kinds {
+		t.Logf("  %-44s count=%-4d more=%-5v rows=%-4d columns=%d %s", k.Key, k.Count, k.More, len(k.Rows), len(k.Columns), k.Error)
+	}
+	if len(res.Kinds) == 0 {
+		t.Error("kube-system has no objects")
+	}
+
+	tb, err := a.ListTable(TableRequest{Context: name, Key: "deployments.apps", Namespace: "kube-system", IncludeObject: true, YAML: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range tb.Rows {
+		if r.Managed == nil {
+			t.Errorf("%s has no field managers", r.Name)
+			continue
+		}
+		t.Logf("%s: managers=%+v labels=%v annotations=%v", r.Name, r.Managed.Managers, r.Managed.Labels, r.Managed.Annotations)
+	}
+}

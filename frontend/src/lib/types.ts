@@ -62,6 +62,23 @@ export interface OwnerRef {
   controller: boolean
 }
 
+// One entry of metadata.managedFields: a client that set fields of the
+// object. time is the last write of this manager to the object.
+export interface FieldManager {
+  manager: string
+  operation: string
+  subresource?: string
+  time?: string
+}
+
+// The managers of the labels and annotations of an object. The numbers are
+// indexes of managers. A key can have more than one manager, or none.
+export interface Managed {
+  managers: FieldManager[]
+  labels?: Record<string, number[]>
+  annotations?: Record<string, number[]>
+}
+
 export interface Row {
   uid: string
   name: string
@@ -75,6 +92,8 @@ export interface Row {
   // UI shows (see eventView in tables.go).
   object?: any
   yaml?: string
+  // Comes with yaml, on the page of one object.
+  managed?: Managed
   // The place of the row in its table: a row with a lower number comes
   // first. LiveTable sets it. It does not come from the backend.
   ord?: number
@@ -188,6 +207,25 @@ export interface Summary {
   metricsAvailable: boolean
   metricsError: string
   hot: { namespace: string; pod: string; container: string; resource: string; usage: number; limit: number }[]
+}
+
+// The objects of one kind in a namespace (see namespace.go). rows is the
+// first page of the list. count is the number of all objects. more: the
+// namespace has more objects than count.
+export interface NamespaceKind {
+  key: string
+  columns: Column[] | null
+  rows: Row[] | null
+  count: number
+  more?: boolean
+  // The kind could not be listed. rows is then empty.
+  error?: string
+}
+
+export interface NamespaceObjects {
+  namespace: string
+  kinds: NamespaceKind[]
+  scanned: number
 }
 
 export interface SearchItem {

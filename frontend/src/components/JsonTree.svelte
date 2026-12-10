@@ -2,11 +2,12 @@
   import Self from './JsonTree.svelte'
   import Icon from './Icon.svelte'
   import { copyText } from '../lib/api'
-  import { parseJson, toJson } from '../lib/json'
-  import { FIRST_CHILDREN, PATH_SEP, brief, filterTextOf, kindOf, looksLikeJson, type TreeState } from '../lib/jsontree.svelte'
+  import { embeddedJson, toJson } from '../lib/json'
+  import { FIRST_CHILDREN, PATH_SEP, brief, filterTextOf, kindOf, type TreeState } from '../lib/jsontree.svelte'
 
   // A JSON document as a tree. The user can open and close each object and
-  // array, see all of a long text, and read a text that is JSON as a tree.
+  // array, and see all of a long text. A text that holds a JSON document
+  // (a request body, an annotation) shows as the tree of that document.
   //
   // The document can come from a log line, thus it is not trusted and it
   // can be large. All of it is shown as text (no HTML), a node shows only
@@ -38,23 +39,31 @@
   const INDENT = 16
 
   let root = $derived(name === undefined)
-  let kind = $derived(kindOf(value))
+  // The document that a text holds. Not all texts that start with a brace
+  // are JSON, so the text is parsed: only a correct document is a tree.
+  let doc = $derived(typeof value === 'string' ? embeddedJson(value) : undefined)
+  const rawKey = $derived(path + PATH_SEP + PATH_SEP + 'r')
+  // The user asked for the text of a document, not its tree.
+  let asText = $derived(doc !== undefined && tree.flag(rawKey))
+  // What the node shows: the value, or the document in a text.
+  let shown = $derived<unknown>(doc !== undefined && !asText ? doc : value)
+  let kind = $derived(kindOf(shown))
   let box = $derived(kind === 'object' || kind === 'array')
-  let keys = $derived(kind === 'object' ? Object.keys(value as object) : null)
-  let size = $derived(kind === 'array' ? (value as unknown[]).length : (keys?.length ?? 0))
+  let keys = $derived(kind === 'object' ? Object.keys(shown as object) : null)
+  let size = $derived(kind === 'array' ? (shown as unknown[]).length : (keys?.length ?? 0))
   let open = $derived(box && size > 0 && (root || tree.isOpen(path, depth, depth <= 1 && size <= 8)))
   let limit = $derived(open ? tree.count(path, FIRST_CHILDREN) : 0)
   let inside = $derived(root ? depth : depth + 1)
   // The children that are in view.
   let someKeys = $derived(keys && open ? (limit < size ? keys.slice(0, limit) : keys) : [])
-  let someItems = $derived(kind === 'array' && open ? (limit < size ? (value as unknown[]).slice(0, limit) : (value as unknown[])) : [])
-  const child = (k: string) => (value as Record<string, unknown>)[k]
+  let someItems = $derived(kind === 'array' && open ? (limit < size ? (shown as unknown[]).slice(0, limit) : (shown as unknown[])) : [])
+  const child = (k: string) => (shown as Record<string, unknown>)[k]
 
   let peek = $derived.by(() => {
     const parts: string[] = []
     let used = 0
     for (let i = 0; i < size && i < 4 && used < 56; i++) {
-      const s = keys ? `${keys[i]}: ${brief((value as Record<string, unknown>)[keys[i]])}` : brief((value as unknown[])[i])
+      const s = keys ? `${keys[i]}: ${brief((shown as Record<string, unknown>)[keys[i]])}` : brief((shown as unknown[])[i])
       parts.push(s)
       used += s.length + 2
     }
@@ -72,24 +81,12 @@
     return n
   })
   const textKey = $derived(path + PATH_SEP + PATH_SEP + 't')
-  const jsonKey = $derived(path + PATH_SEP + PATH_SEP + 'j')
   let textOpen = $derived(long && tree.flag(textKey))
-  // A text that is a JSON document, for example a request body.
-  let jsonish = $derived(kind === 'string' && looksLikeJson(text))
-  let asJson = $derived(jsonish && tree.flag(jsonKey))
-  let inner = $derived.by((): unknown => {
-    if (!asJson) return undefined
-    try {
-      const v = parseJson(text)
-      return v && typeof v === 'object' ? v : undefined
-    } catch {
-      return undefined
-    }
-  })
 
   let copied = $state(false)
   function copy() {
-    copyText(box ? toJson(value) : kind === 'string' ? text : String(value))
+    // A text that shows as a tree is copied as the text that the line has.
+    copyText(typeof value === 'string' ? value : box ? toJson(value) : String(value))
     copied = true
     setTimeout(() => (copied = false), 1200)
   }
@@ -101,25 +98,18 @@
         ><Icon name={open ? 'chevron-down' : 'chevron-right'} size={11} /></button
       >{:else}<span class="tw"></span>{/if}<span class="k" class:idx={typeof name === 'number'}>{name}</span><span class="p">:{' '}</span>{#if box}<span class="p"
         >{kind === 'array' ? (size ? `[${size}]` : '[]') : size ? `{${size}}` : '{}'}</span
-      >{#if !open && size > 0}<span class="peek">{' '}{peek}</span>{/if}{:else if kind === 'string'}{#if !textOpen}<span class="s">"{short}{long ? '…' : ''}"</span>{/if}{#if long}<button class="pill" title={textOpen ? 'Show less' : 'Show all of the text'} onclick={() => tree.setFlag(textKey, !textOpen)}
+      >{#if doc !== undefined}<button class="pill on" title="This value is a text that holds a JSON document. Click to see the text." onclick={() => tree.setFlag(rawKey, true)}>JSON</button
+        >{/if}{#if !open && size > 0}<span class="peek">{' '}{peek}</span>{/if}{:else if kind === 'string'}{#if !textOpen}<span class="s">"{short}{long ? '…' : ''}"</span>{/if}{#if long}<button class="pill" title={textOpen ? 'Show less' : 'Show all of the text'} onclick={() => tree.setFlag(textKey, !textOpen)}
           >{textOpen ? 'less' : lines > 1 ? `${lines.toLocaleString()} lines` : `+${(text.length - short.length).toLocaleString()} chars`}</button
-        >{/if}{#if jsonish}<button class="pill" class:on={asJson} title="This text is a JSON document. Show it as a tree." onclick={() => tree.setFlag(jsonKey, !asJson)}
-          >JSON</button
+        >{/if}{#if doc !== undefined}<button class="pill" title="This text is a JSON document. Click to see it as a tree." onclick={() => tree.setFlag(rawKey, false)}>JSON</button
         >{/if}{:else}<span class={kind === 'number' ? 'n' : 'b'}>{String(value)}</span>{/if}<span class="acts"
       >{#if !box && onfilter}<button title="Show only the lines that have this value" onclick={() => onfilter(filterTextOf(value))}><Icon name="filter" size={11} /></button
-        >{/if}<button title={box ? 'Copy as JSON' : 'Copy the value'} onclick={copy}><Icon name={copied ? 'check' : 'copy'} size={11} /></button></span>
+        >{/if}<button title={box && doc === undefined ? 'Copy as JSON' : 'Copy the value'} onclick={copy}><Icon name={copied ? 'check' : 'copy'} size={11} /></button></span>
   </div>
   {#if textOpen}
     <pre class="blk" style:margin-left="{depth * INDENT + 14}px">{text.length > TEXT_OPEN ? text.slice(0, TEXT_OPEN) : text}</pre>
     {#if text.length > TEXT_OPEN}
       <div class="jr dim" style:padding-left="{depth * INDENT + 14}px">{(text.length - TEXT_OPEN).toLocaleString()} more characters are not shown. Copy the value to get all of it.</div>
-    {/if}
-  {/if}
-  {#if asJson}
-    {#if inner !== undefined}
-      <Self value={inner} path={jsonKey} depth={depth + 1} {tree} {onfilter} />
-    {:else}
-      <div class="jr dim" style:padding-left="{(depth + 1) * INDENT + 14}px">This text is not a correct JSON document.</div>
     {/if}
   {/if}
 {/if}
