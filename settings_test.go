@@ -43,3 +43,11 @@ func TestSettingsMigrateFromKubeview(t *testing.T) {
 		t.Fatalf("theme = %q, want dark from the new file", got)
 	}
 }
+
+func TestNormalizeLogFormat(t *testing.T) {
+	for in, want := range map[string]string{"": "compact", "bogus": "compact", "compact": "compact", "expanded": "expanded", "raw": "raw"} {
+		if got := normalize(Settings{LogFormat: in}).LogFormat; got != want {
+			t.Errorf("LogFormat %q becomes %q, want %q", in, got, want)
+		}
+	}
+}

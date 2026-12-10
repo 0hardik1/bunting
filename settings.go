@@ -30,6 +30,7 @@ type Settings struct {
 	LogTail         int                     `json:"logTail"`
 	LogWrap         bool                    `json:"logWrap"`
 	LogTimestamps   bool                    `json:"logTimestamps"`
+	LogFormat       string                  `json:"logFormat"` // "compact", "expanded" or "raw"
 	Namespaces      map[string]string       `json:"namespaces"`
 	SidebarWidth    int                     `json:"sidebarWidth"`
 	Collapsed       map[string]bool         `json:"collapsed"`
@@ -44,6 +45,7 @@ func defaultSettings() Settings {
 		LogTail:       500,
 		LogWrap:       true,
 		LogTimestamps: true,
+		LogFormat:     "compact",
 		Namespaces:    map[string]string{},
 		SidebarWidth:  232,
 		Collapsed:     map[string]bool{},
@@ -100,6 +102,9 @@ func normalize(s Settings) Settings {
 	}
 	if s.LogTail == 0 {
 		s.LogTail = d.LogTail
+	}
+	if s.LogFormat != "compact" && s.LogFormat != "expanded" && s.LogFormat != "raw" {
+		s.LogFormat = d.LogFormat
 	}
 	if s.SidebarWidth < 180 || s.SidebarWidth > 420 {
 		s.SidebarWidth = d.SidebarWidth

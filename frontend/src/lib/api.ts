@@ -8,6 +8,7 @@ import type {
   SearchItem,
   Settings,
   SubEvent,
+  SubResult,
   Summary,
   TableRequest,
   TableResult,
@@ -37,7 +38,7 @@ export const api = {
   connect: (name: string, refresh = false): Promise<ClusterInfo> => app().Connect(name, refresh),
   disconnect: (name: string): Promise<void> => app().Disconnect(name),
   listTable: (req: TableRequest): Promise<TableResult> => app().ListTable(norm(req)),
-  subscribe: (req: TableRequest): Promise<{ id: string; table: TableResult }> => app().Subscribe(norm(req)),
+  subscribe: (req: TableRequest): Promise<SubResult> => app().Subscribe(norm(req)),
   unsubscribe: (id: string): Promise<void> => app().Unsubscribe(id),
   getYAML: (ctx: string, key: string, ns: string, name: string, reveal: boolean): Promise<string> =>
     app().GetYAML(ctx, key, ns, name, reveal),

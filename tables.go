@@ -60,9 +60,11 @@ type Row struct {
 	Cells     []any             `json:"cells"`
 	Labels    map[string]string `json:"labels"`
 	Owners    []OwnerRef        `json:"owners"`
-	Object    map[string]any    `json:"object,omitempty"`
-	YAML      string            `json:"yaml,omitempty"`
-	rv        string
+	// Object is the full object. For a list of events it is an eventView:
+	// only the fields that the UI shows.
+	Object any    `json:"object,omitempty"`
+	YAML   string `json:"yaml,omitempty"`
+	rv     string
 }
 
 type TableResult struct {
@@ -71,23 +73,33 @@ type TableResult struct {
 	Namespace string   `json:"namespace"`
 	Columns   []Column `json:"columns"`
 	Rows      []Row    `json:"rows"`
+	// Truncated tells that the cluster has more objects than maxRows, and
+	// that Rows has only the first ones.
+	Truncated bool `json:"truncated,omitempty"`
 	rv        string
 }
 
 // SubEvent is sent with the "sub" event name. Reset replaces all rows.
+// Complete tells that all pages of the list have arrived. Truncated comes
+// with Complete: the list stopped at maxRows and the cluster has more.
 type SubEvent struct {
-	ID      string       `json:"id"`
-	Reset   *TableResult `json:"reset,omitempty"`
-	Upserts []Row        `json:"upserts,omitempty"`
-	Deletes []string     `json:"deletes,omitempty"`
-	Status  string       `json:"status,omitempty"`
-	Error   string       `json:"error,omitempty"`
+	ID        string       `json:"id"`
+	Reset     *TableResult `json:"reset,omitempty"`
+	Upserts   []Row        `json:"upserts,omitempty"`
+	Deletes   []string     `json:"deletes,omitempty"`
+	Status    string       `json:"status,omitempty"`
+	Error     string       `json:"error,omitempty"`
+	Complete  bool         `json:"complete,omitempty"`
+	Truncated bool         `json:"truncated,omitempty"`
 }
 
-// SubResult is returned by Subscribe.
+// SubResult is returned by Subscribe. When Partial is true, Table has only
+// the first page of a long list. The other pages arrive as "sub" events,
+// and the last one has Complete set.
 type SubResult struct {
-	ID    string       `json:"id"`
-	Table *TableResult `json:"table"`
+	ID      string       `json:"id"`
+	Table   *TableResult `json:"table"`
+	Partial bool         `json:"partial"`
 }
 
 type subscription struct {
@@ -109,14 +121,16 @@ func (cl *Cluster) tableRequest(ctx context.Context, k Kind, req TableRequest, w
 		r = r.Param("fieldSelector", req.FieldSelector)
 	}
 	if watch {
-		r = r.Param("watch", "true")
+		// With bookmarks, the server tells the watch its current version
+		// about one time each minute. See watchOnce.
+		r = r.Param("watch", "true").Param("allowWatchBookmarks", "true")
 		if rv != "" {
 			r = r.Param("resourceVersion", rv)
 		}
 		s, err := r.Stream(ctx)
 		return nil, s, err
 	}
-	r = r.Param("limit", "500")
+	r = r.Param("limit", pageSize)
 	if cont != "" {
 		r = r.Param("continue", cont)
 	}
@@ -135,39 +149,56 @@ func (a *App) ListTable(req TableRequest) (*TableResult, error) {
 	return cl.listTable(ctx, req)
 }
 
-const maxRows = 20000
+const (
+	maxRows  = 20000
+	pageSize = "500"
+)
 
+// listPage reads one page of a list. It returns the token for the next
+// page, which is empty on the last page.
+func (cl *Cluster) listPage(ctx context.Context, k Kind, req TableRequest, cont string) (*TableResult, string, error) {
+	b, _, err := cl.tableRequest(ctx, k, req, false, "", cont)
+	if err != nil {
+		return nil, "", err
+	}
+	var t metav1.Table
+	if err := json.Unmarshal(b, &t); err != nil {
+		return nil, "", fmt.Errorf("the server did not return a table: %v", err)
+	}
+	res := &TableResult{Context: req.Context, Key: req.Key, Namespace: req.Namespace, rv: t.ResourceVersion}
+	res.Columns = convertColumns(t.ColumnDefinitions)
+	res.Rows = make([]Row, 0, len(t.Rows))
+	for _, r := range t.Rows {
+		res.Rows = append(res.Rows, convertRow(r, req))
+	}
+	return res, t.Continue, nil
+}
+
+// listTable reads all pages of a list, up to maxRows rows.
 func (cl *Cluster) listTable(ctx context.Context, req TableRequest) (*TableResult, error) {
 	k, err := cl.kind(req.Key)
 	if err != nil {
 		return nil, err
 	}
-	res := &TableResult{Context: req.Context, Key: req.Key, Namespace: req.Namespace, Rows: []Row{}}
+	var res *TableResult
 	cont := ""
 	for {
-		b, _, err := cl.tableRequest(ctx, k, req, false, "", cont)
+		page, next, err := cl.listPage(ctx, k, req, cont)
 		if err != nil {
 			return nil, errors.New(apiErrorText(err))
 		}
-		var t metav1.Table
-		if err := json.Unmarshal(b, &t); err != nil {
-			return nil, fmt.Errorf("the server did not return a table: %v", err)
+		if res == nil {
+			res = page
+		} else {
+			res.Rows = append(res.Rows, page.Rows...)
+			res.rv = page.rv
 		}
-		if res.Columns == nil {
-			res.Columns = convertColumns(t.ColumnDefinitions)
-		}
-		for _, r := range t.Rows {
-			res.Rows = append(res.Rows, convertRow(r, req))
-		}
-		res.rv = t.ResourceVersion
-		cont = t.Continue
+		cont = next
 		if cont == "" || len(res.Rows) >= maxRows {
 			break
 		}
 	}
-	if res.Columns == nil {
-		res.Columns = []Column{}
-	}
+	res.Truncated = cont != ""
 	return res, nil
 }
 
@@ -210,6 +241,62 @@ type rowObject struct {
 	} `json:"metadata"`
 }
 
+// eventView is the part of an Event that the UI shows. A list of events can
+// have tens of thousands of rows that change all the time, so the rows
+// carry these fields only, not the full objects.
+type eventView struct {
+	Type           string       `json:"type,omitempty"`
+	Reason         string       `json:"reason,omitempty"`
+	Message        string       `json:"message,omitempty"`
+	Count          int32        `json:"count,omitempty"`
+	FirstTimestamp string       `json:"firstTimestamp,omitempty"`
+	LastTimestamp  string       `json:"lastTimestamp,omitempty"`
+	EventTime      string       `json:"eventTime,omitempty"`
+	Series         *eventSeries `json:"series,omitempty"`
+	InvolvedObject *eventRef    `json:"involvedObject,omitempty"`
+	Source         *eventSource `json:"source,omitempty"`
+	Reporting      string       `json:"reportingComponent,omitempty"`
+}
+
+type eventSeries struct {
+	Count            int32  `json:"count,omitempty"`
+	LastObservedTime string `json:"lastObservedTime,omitempty"`
+}
+
+type eventRef struct {
+	APIVersion string `json:"apiVersion,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	Namespace  string `json:"namespace,omitempty"`
+	Name       string `json:"name,omitempty"`
+	FieldPath  string `json:"fieldPath,omitempty"`
+}
+
+type eventSource struct {
+	Component string `json:"component,omitempty"`
+}
+
+// eventRow reads the metadata and the view of an event in one pass.
+type eventRow struct {
+	rowObject
+	eventView
+}
+
+// eventsKey is the key of the core events. The other events API
+// (events.k8s.io) is hidden, see hiddenKinds.
+const eventsKey = "events"
+
+func (row *Row) setMeta(ro *rowObject) {
+	m := ro.Metadata
+	row.UID = m.UID
+	row.Name = m.Name
+	row.Namespace = m.Namespace
+	row.Created = m.CreationTimestamp
+	row.Deleting = m.DeletionTimestamp != nil
+	row.Labels = m.Labels
+	row.Owners = m.OwnerReferences
+	row.rv = m.ResourceVersion
+}
+
 func convertRow(r metav1.TableRow, req TableRequest) Row {
 	cells := make([]any, len(r.Cells))
 	copy(cells, r.Cells)
@@ -218,24 +305,18 @@ func convertRow(r metav1.TableRow, req TableRequest) Row {
 	if len(raw) == 0 {
 		return row
 	}
-	var ro rowObject
-	if err := json.Unmarshal(raw, &ro); err == nil {
-		m := ro.Metadata
-		row.UID = m.UID
-		row.Name = m.Name
-		row.Namespace = m.Namespace
-		row.Created = m.CreationTimestamp
-		row.Deleting = m.DeletionTimestamp != nil
-		row.Labels = m.Labels
-		row.Owners = m.OwnerReferences
-		row.rv = m.ResourceVersion
-	}
-	if row.UID == "" {
-		row.UID = row.Namespace + "/" + row.Name
-	}
-	if req.IncludeObject {
+	switch {
+	case req.IncludeObject && req.Key == eventsKey && !req.YAML:
+		var ev eventRow
+		if err := json.Unmarshal(raw, &ev); err == nil {
+			row.setMeta(&ev.rowObject)
+			row.Object = &ev.eventView
+		}
+	case req.IncludeObject:
+		// One pass: the metadata comes from the same map as the object.
 		var obj map[string]any
 		if err := json.Unmarshal(raw, &obj); err == nil {
+			row.setMetaFromMap(obj)
 			cleanObject(obj, req.Reveal)
 			row.Object = obj
 			if req.YAML {
@@ -244,8 +325,57 @@ func convertRow(r metav1.TableRow, req TableRequest) Row {
 				}
 			}
 		}
+	default:
+		var ro rowObject
+		if err := json.Unmarshal(raw, &ro); err == nil {
+			row.setMeta(&ro)
+		}
+	}
+	if row.UID == "" {
+		row.UID = row.Namespace + "/" + row.Name
 	}
 	return row
+}
+
+// setMetaFromMap reads the same fields as setMeta from a decoded object.
+func (row *Row) setMetaFromMap(obj map[string]any) {
+	md, _ := obj["metadata"].(map[string]any)
+	if md == nil {
+		return
+	}
+	str := func(k string) string {
+		s, _ := md[k].(string)
+		return s
+	}
+	row.UID = str("uid")
+	row.Name = str("name")
+	row.Namespace = str("namespace")
+	row.Created = str("creationTimestamp")
+	row.Deleting = md["deletionTimestamp"] != nil
+	row.rv = str("resourceVersion")
+	if labels, ok := md["labels"].(map[string]any); ok {
+		row.Labels = make(map[string]string, len(labels))
+		for k, v := range labels {
+			if s, ok := v.(string); ok {
+				row.Labels[k] = s
+			}
+		}
+	}
+	if owners, ok := md["ownerReferences"].([]any); ok {
+		for _, o := range owners {
+			m, ok := o.(map[string]any)
+			if !ok {
+				continue
+			}
+			ref := OwnerRef{}
+			ref.APIVersion, _ = m["apiVersion"].(string)
+			ref.Kind, _ = m["kind"].(string)
+			ref.Name, _ = m["name"].(string)
+			ref.UID, _ = m["uid"].(string)
+			ref.Controller, _ = m["controller"].(bool)
+			row.Owners = append(row.Owners, ref)
+		}
+	}
 }
 
 // cleanObject removes managedFields, which are long and rarely useful, and
@@ -272,24 +402,31 @@ func cleanObject(obj map[string]any, reveal bool) {
 
 // Subscribe lists the objects of one kind and then sends changes as "sub"
 // events until Unsubscribe.
+//
+// It returns after the first page of the list, so that a long list shows
+// its first rows at once. The other pages follow as "sub" events.
 func (a *App) Subscribe(req TableRequest) (*SubResult, error) {
 	cl, err := a.cluster(req.Context)
 	if err != nil {
 		return nil, err
 	}
-	lctx, lcancel := withTimeout(45 * time.Second)
-	t, err := cl.listTable(lctx, req)
-	lcancel()
+	k, err := cl.kind(req.Key)
 	if err != nil {
 		return nil, err
+	}
+	lctx, lcancel := withTimeout(45 * time.Second)
+	t, cont, err := cl.listPage(lctx, k, req, "")
+	lcancel()
+	if err != nil {
+		return nil, errors.New(apiErrorText(err))
 	}
 	id := a.newID("s")
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.mu.Lock()
 	a.subs[id] = &subscription{context: req.Context, cancel: cancel}
 	a.mu.Unlock()
-	go a.runWatch(ctx, id, cl, req, t.rv)
-	return &SubResult{ID: id, Table: t}, nil
+	go a.runWatch(ctx, id, cl, k, req, t.rv, cont, len(t.Rows))
+	return &SubResult{ID: id, Table: t, Partial: cont != ""}, nil
 }
 
 // Unsubscribe stops a subscription.
@@ -347,39 +484,66 @@ func (d *deltaBuffer) take() ([]Row, []string) {
 
 var errGone = errors.New("resource version too old")
 
-func (a *App) runWatch(ctx context.Context, id string, cl *Cluster, req TableRequest, rv string) {
+// flushInterval is the time between two batches of changes for the UI.
+const flushInterval = 120 * time.Millisecond
+
+func (a *App) runWatch(ctx context.Context, id string, cl *Cluster, k Kind, req TableRequest, rv, cont string, have int) {
 	buf := &deltaBuffer{upserts: map[string]Row{}, deletes: map[string]bool{}}
 	// Changes go to the UI in batches, so that a burst of events (for
-	// example a rollout) costs one render, not hundreds.
+	// example a rollout) costs one render, not hundreds. The lock keeps the
+	// batches in order when two goroutines flush.
+	var sendMu sync.Mutex
+	flush := func() {
+		sendMu.Lock()
+		defer sendMu.Unlock()
+		ups, dels := buf.take()
+		if len(ups) > 0 || len(dels) > 0 {
+			a.emit("sub", SubEvent{ID: id, Upserts: ups, Deletes: dels})
+		}
+	}
 	go func() {
-		t := time.NewTicker(120 * time.Millisecond)
+		t := time.NewTicker(flushInterval)
 		defer t.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				ups, dels := buf.take()
-				if len(ups) > 0 || len(dels) > 0 {
-					a.emit("sub", SubEvent{ID: id, Upserts: ups, Deletes: dels})
-				}
+				flush()
 			}
 		}
 	}()
 
-	backoff := time.Second
-	k, err := cl.kind(req.Key)
-	if err != nil {
-		return
-	}
-	for ctx.Err() == nil {
-		started := time.Now()
-		newRV, err := cl.watchOnce(ctx, k, req, rv, buf)
+	// The other pages of the first list. All pages show the same moment of
+	// the cluster, so the watch can start from the version of the first one.
+	if cont != "" {
+		more, err := cl.listRest(ctx, k, req, cont, have, buf)
 		if ctx.Err() != nil {
 			return
 		}
-		if newRV != "" {
-			rv = newRV
+		if err != nil {
+			// For example the token for the next page is too old. List again
+			// from the start and replace all rows.
+			rv = ""
+		} else {
+			flush()
+			a.emit("sub", SubEvent{ID: id, Complete: true, Truncated: more})
+		}
+	}
+
+	backoff := time.Second
+	for ctx.Err() == nil {
+		started := time.Now()
+		var newRV string
+		var err error
+		if rv != "" {
+			newRV, err = cl.watchOnce(ctx, k, req, rv, buf)
+			if ctx.Err() != nil {
+				return
+			}
+			if newRV != "" {
+				rv = newRV
+			}
 		}
 		if errors.Is(err, errGone) || rv == "" {
 			// The watch fell too far behind. List again and replace all rows.
@@ -387,9 +551,11 @@ func (a *App) runWatch(ctx context.Context, id string, cl *Cluster, req TableReq
 			t, lerr := cl.listTable(lctx, req)
 			cancel()
 			if lerr == nil {
+				sendMu.Lock()
 				buf.take()
 				rv = t.rv
-				a.emit("sub", SubEvent{ID: id, Reset: t, Status: "live"})
+				a.emit("sub", SubEvent{ID: id, Reset: t, Status: "live", Complete: true})
+				sendMu.Unlock()
 				backoff = time.Second
 				continue
 			}
@@ -412,6 +578,26 @@ func (a *App) runWatch(ctx context.Context, id string, cl *Cluster, req TableReq
 		}
 		backoff = time.Second
 	}
+}
+
+// listRest reads the pages after the first one and puts their rows in buf.
+// It stops at maxRows rows. It returns true if the cluster has more objects
+// than that.
+func (cl *Cluster) listRest(ctx context.Context, k Kind, req TableRequest, cont string, have int, buf *deltaBuffer) (bool, error) {
+	for cont != "" && have < maxRows {
+		pctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		page, next, err := cl.listPage(pctx, k, req, cont)
+		cancel()
+		if err != nil {
+			return false, err
+		}
+		for _, r := range page.Rows {
+			buf.upsert(r)
+		}
+		have += len(page.Rows)
+		cont = next
+	}
+	return cont != "", nil
 }
 
 type watchEvent struct {
@@ -449,6 +635,19 @@ func (cl *Cluster) watchOnce(ctx context.Context, k Kind, req TableRequest, rv s
 			}
 			return last, errors.New(st.Message)
 		case "BOOKMARK":
+			// A bookmark has no change, only the current version. A watch
+			// with few changes (a small namespace, a selector) thus stays
+			// current. Without this, the next connection starts at an old
+			// version, the server answers "410 Gone", and all objects must
+			// be listed again.
+			var bm struct {
+				Metadata struct {
+					ResourceVersion string `json:"resourceVersion"`
+				} `json:"metadata"`
+			}
+			if json.Unmarshal(ev.Object, &bm) == nil && bm.Metadata.ResourceVersion != "" {
+				last = bm.Metadata.ResourceVersion
+			}
 			continue
 		}
 		var t metav1.Table

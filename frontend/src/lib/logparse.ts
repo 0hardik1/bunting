@@ -1,23 +1,61 @@
 // Turns raw container log lines into structured records. It understands
 // JSON logs (zap, logrus, pino, slog, ECS), logfmt, klog, HTTP access logs
 // and plain text with a level word.
+//
+// A record is small: it has the line and a short summary of it. The view
+// keeps thousands of records, and one line can be a JSON document of one
+// megabyte, so a record does not keep the parsed document. lineValue()
+// parses the line again when the user opens it.
+
+import { parseJson } from './json.ts'
 
 export type Level = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | ''
 
 export interface LogRecord {
   id: number
   container: string
-  raw: string // the line without the kubelet timestamp
+  // The line without the kubelet timestamp. It can have ANSI color codes.
+  raw: string
+  // The line without ANSI codes. It is the same string as raw when the line
+  // has no codes.
+  text: string
   ts: number // kubelet timestamp in ms, 0 if not known
   tsText: string
   level: Level
+  // The message, cut to a limit. more is the number of characters that
+  // are not in it, and breaks is the number of line breaks in it.
   msg: string
+  more: number
+  breaks: number
+  // A short view of the fields: some fields only, with long values cut.
   fields: [string, string][]
-  format: 'json' | 'logfmt' | 'klog' | 'console' | 'http' | 'text'
-  json?: unknown
+  // The number of fields that are not in the short view. -1: not known,
+  // because the line was too large to parse when it came in.
+  rest: number
+  // The number of all fields, 0 if not known.
+  count: number
+  // The number of characters of the summary, for the estimate of the height.
+  len: number
+  // note: a line from Bunting itself, not from the container.
+  format: 'json' | 'logfmt' | 'klog' | 'console' | 'http' | 'text' | 'note'
   httpStatus?: number
-  lower: string // for filters
+  // The backend cut the line because it was too long.
+  cut?: boolean
 }
+
+// The limits of the summary.
+const MSG_CHARS = 1200
+const TEXT_CHARS = 2000
+const FIELD_COUNT = 6
+const FIELD_CHARS = 200
+const VALUE_CHARS = 72
+// A JSON line longer than this is not parsed when it comes in: a parse of
+// many large lines would stop the view. Its level and message are found
+// with a search at the start of the line.
+const BIG_JSON = 32768
+const SCAN_CHARS = 8192
+// The most characters of a plain line that lineText() returns.
+export const OPEN_TEXT_CHARS = 200_000
 
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g
 
@@ -28,6 +66,8 @@ export function stripAnsi(s: string): string {
 const LEVEL_KEYS = ['level', 'lvl', 'severity', 'loglevel', 'log.level', 'levelname', '@l', 'log_level', 'Level']
 const MSG_KEYS = ['msg', 'message', '@m', 'Message', 'event', 'text', '@mt', 'log']
 const TIME_KEYS = ['time', 'ts', 'timestamp', '@timestamp', '@t', 't', 'Time', 'date', 'datetime']
+// These fields come first in the short view.
+const FIRST_KEYS = ['error', 'err', 'exception']
 
 const SHORT_LEVELS: Record<string, string> = { inf: 'info', wrn: 'warn', dbg: 'debug', trc: 'trace', ftl: 'fatal', pnc: 'panic' }
 
@@ -83,6 +123,9 @@ const HTTP = /"(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|CONNECT|TRACE) ([^\s"]+)[
 const LEVEL_WORD =
   /(?:^|[\s\[(|:])(FATAL|PANIC|CRIT(?:ICAL)?|ERROR|ERR|WARN(?:ING)?|INFO|NOTICE|DEBUG|TRACE)(?=$|[\s\]):|,])|\[[^\]\s]*[-_.](FATAL|PANIC|ERROR|ERR|WARN(?:ING)?|INFO|DEBUG)\]/i
 const ERROR_HINT = /\b(failed to|unable to|could not|uncaught exception|traceback \(most recent call last\)|segmentation fault)\b/i
+// The level and the message at the start of a large JSON line.
+const SCAN_LEVEL = /"(?:level|lvl|severity|loglevel|levelname|log_level|Level|@l)"\s*:\s*(?:"((?:[^"\\]|\\.)*)"|(-?\d+))/
+const SCAN_MSG = /"(?:msg|message|@m|Message|event|text|@mt)"\s*:\s*"((?:[^"\\]|\\.)*)("?)/
 
 function unquote(v: string): string {
   if (v.length >= 2 && v[0] === '"' && v[v.length - 1] === '"') {
@@ -103,84 +146,72 @@ function parseLogfmt(s: string): [string, string][] {
   return out
 }
 
-let seq = 0
+// What a line says, before it is made short.
+interface Parsed {
+  format: LogRecord['format']
+  level: Level
+  msg: string
+  // All fields that are not the level, the message or the time. For a JSON
+  // line, obj has them and fields is empty.
+  fields: [string, string][]
+  obj?: Record<string, unknown>
+  skip?: (string | undefined)[]
+  httpStatus?: number
+  // The line is JSON that was not parsed, because it is large or cut.
+  scanned?: boolean
+}
 
-export function parseLine(container: string, line: string): LogRecord {
-  let ts = 0
-  let tsText = ''
-  let body = line
-  // The kubelet adds an RFC 3339 timestamp when we ask for timestamps.
-  const sp = line.indexOf(' ')
-  if (sp > 18 && line.charCodeAt(4) === 45 && line[10] === 'T') {
-    const t = Date.parse(line.slice(0, sp))
-    if (!isNaN(t)) {
-      ts = t
-      tsText = line.slice(0, sp)
-      body = line.slice(sp + 1)
-    }
-  }
-  const clean = stripAnsi(body)
-  const rec: LogRecord = {
-    id: ++seq,
-    container,
-    raw: body,
-    ts,
-    tsText,
-    level: '',
-    msg: clean,
-    fields: [],
-    format: 'text',
-    lower: clean.toLowerCase(),
-  }
+function analyze(clean: string, cut: boolean): Parsed {
   const trimmed = clean.trim()
 
-  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-    try {
-      const obj = JSON.parse(trimmed)
-      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
-        rec.format = 'json'
-        rec.json = obj
-        const lv = pick(obj, LEVEL_KEYS)
-        const mg = pick(obj, MSG_KEYS)
-        const tm = pick(obj, TIME_KEYS)
-        rec.level = lv ? normLevel(lv[1]) : ''
-        rec.msg = mg ? str(mg[1]) : ''
-        const skip = new Set([lv?.[0], mg?.[0], tm?.[0]])
-        for (const [k, v] of Object.entries(obj)) {
-          if (skip.has(k)) continue
-          if (k === 'log' && lv?.[0] === 'log') continue
-          rec.fields.push([k, str(v)])
+  if (trimmed.charCodeAt(0) === 123) {
+    if (cut || trimmed.length > BIG_JSON) {
+      if (!cut && !trimmed.endsWith('}')) return plain(clean)
+      const head = trimmed.slice(0, SCAN_CHARS)
+      const lv = SCAN_LEVEL.exec(head)
+      const mg = SCAN_MSG.exec(head)
+      if (lv || mg || !cut) {
+        let msg = ''
+        if (mg) {
+          // The message can be longer than the part that was searched.
+          msg = unquote('"' + mg[1].replace(/\\$/, '') + '"')
+          if (!mg[2]) msg += '…'
         }
-        if (!rec.msg && rec.fields.length) rec.msg = ''
-        return rec
+        return { format: 'json', level: lv ? normLevel(lv[1] ?? +lv[2]) : '', msg, fields: [], scanned: true }
       }
-    } catch {
-      // Not JSON after all.
+    } else if (trimmed.endsWith('}')) {
+      try {
+        const obj = JSON.parse(trimmed)
+        if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+          const lv = pick(obj, LEVEL_KEYS)
+          const mg = pick(obj, MSG_KEYS)
+          const tm = pick(obj, TIME_KEYS)
+          return { format: 'json', level: lv ? normLevel(lv[1]) : '', msg: mg ? str(mg[1]) : '', fields: [], obj, skip: [lv?.[0], mg?.[0], tm?.[0]] }
+        }
+      } catch {
+        // Not JSON after all.
+      }
     }
   }
 
   const k = KLOG.exec(clean)
   if (k) {
-    rec.format = 'klog'
-    rec.level = normLevel(k[1])
-    let rest = k[6]
-    if (rest.startsWith('"')) {
+    let msg = k[6]
+    let fields: [string, string][] = []
+    if (msg.startsWith('"')) {
       // Structured klog: "message" key="value" ...
-      const end = findQuoteEnd(rest)
+      const end = findQuoteEnd(msg)
       if (end > 0) {
-        rec.msg = unquote(rest.slice(0, end + 1))
-        rest = rest.slice(end + 1)
-        rec.fields = parseLogfmt(rest)
-      } else rec.msg = rest
-    } else rec.msg = rest
-    rec.fields.unshift(['caller', k[5]])
-    return rec
+        fields = parseLogfmt(msg.slice(end + 1))
+        msg = unquote(msg.slice(0, end + 1))
+      }
+    }
+    fields.unshift(['caller', k[5]])
+    return { format: 'klog', level: normLevel(k[1]), msg, fields }
   }
 
   const cm = CONSOLE.exec(clean)
   if (cm) {
-    rec.format = 'console'
-    rec.level = normLevel(cm[2])
     let rest = cm[3]
     const fields: [string, string][] = []
     // zap console: tab separated "caller<TAB>message<TAB>{json}".
@@ -212,12 +243,10 @@ export function parseLine(container: string, line: string): LogRecord {
       }
       fields.push(...tail)
     }
-    rec.msg = rest.trim()
-    rec.fields = fields
-    return rec
+    return { format: 'console', level: normLevel(cm[2]), msg: rest.trim(), fields }
   }
 
-  if (LOGFMT_TEST.test(trimmed)) {
+  if (trimmed.length <= BIG_JSON && LOGFMT_TEST.test(trimmed)) {
     const pairs = parseLogfmt(trimmed)
     const obj: Record<string, string> = {}
     for (const [a, b] of pairs) obj[a] = b
@@ -225,30 +254,168 @@ export function parseLine(container: string, line: string): LogRecord {
     const mg = pick(obj, MSG_KEYS)
     const tm = pick(obj, TIME_KEYS)
     if (lv || mg) {
-      rec.format = 'logfmt'
-      rec.level = lv ? normLevel(lv[1]) : ''
-      rec.msg = mg ? mg[1] : ''
       const skip = new Set([lv?.[0], mg?.[0], tm?.[0]])
-      rec.fields = pairs.filter(([a]) => !skip.has(a))
-      return rec
+      return { format: 'logfmt', level: lv ? normLevel(lv[1]) : '', msg: mg ? mg[1] : '', fields: pairs.filter(([a]) => !skip.has(a)) }
     }
   }
 
-  const h = HTTP.exec(clean)
+  const h = HTTP.exec(clean.length > SCAN_CHARS ? clean.slice(0, SCAN_CHARS) : clean)
   if (h) {
-    rec.format = 'http'
     const status = +h[3]
-    rec.httpStatus = status
-    rec.level = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info'
-    return rec
+    return { format: 'http', level: status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info', msg: clean, fields: [], httpStatus: status }
   }
 
+  return plain(clean)
+}
+
+// A line with no structure. A level word at its start gives the level.
+function plain(clean: string): Parsed {
+  let level: Level = ''
   const lw = LEVEL_WORD.exec(clean.slice(0, 64))
-  if (lw) rec.level = normLevel(lw[1] ?? lw[2])
-  else if (ERROR_HINT.test(clean.slice(0, 120))) rec.level = 'error'
-  else if (/^(panic:|goroutine \d+ \[|Traceback \(most recent call last\)|Exception in thread|\s+at [\w$.]+\()/.test(clean))
-    rec.level = 'error'
+  if (lw) level = normLevel(lw[1] ?? lw[2])
+  else if (ERROR_HINT.test(clean.slice(0, 120))) level = 'error'
+  else if (/^(panic:|goroutine \d+ \[|Traceback \(most recent call last\)|Exception in thread|\s+at [\w$.]+\()/.test(clean.slice(0, 120))) level = 'error'
+  return { format: 'text', level, msg: clean, fields: [] }
+}
+
+// A value in the short view of the fields.
+function brief(v: unknown): string {
+  if (typeof v === 'string') {
+    const s = v.length > VALUE_CHARS ? v.slice(0, VALUE_CHARS) + '…' : v
+    return /[\n\r\t]/.test(s) ? s.replace(/[\n\r\t]+/g, ' ') : s
+  }
+  if (v === null) return 'null'
+  if (Array.isArray(v)) return v.length ? `[${v.length}]` : '[]'
+  if (typeof v === 'object') {
+    for (const _ in v) return '{…}'
+    return '{}'
+  }
+  return String(v)
+}
+
+// An integer with more than 15 digits (a trace id, a snowflake id) does not
+// keep its digits as a JavaScript number. The row shows the digits of the
+// line. The tree of the line does the same, see parseJson.
+const integerOfKey = new Map<string, RegExp>()
+
+function exactInteger(text: string, key: string, v: number): string {
+  let re = integerOfKey.get(key)
+  if (!re) {
+    re = new RegExp(`"${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"\\s*:\\s*(-?\\d+)(?=\\s*[,}])`)
+    if (integerOfKey.size < 200) integerOfKey.set(key, re)
+  }
+  const m = re.exec(text)
+  return m && Number(m[1]) === v ? m[1] : String(v)
+}
+
+let seq = 0
+
+export function parseLine(container: string, line: string, cut = false): LogRecord {
+  let ts = 0
+  let tsText = ''
+  let body = line
+  // The kubelet adds an RFC 3339 timestamp when we ask for timestamps.
+  const sp = line.indexOf(' ')
+  if (sp > 18 && sp < 40 && line.charCodeAt(4) === 45 && line[10] === 'T') {
+    const t = Date.parse(line.slice(0, sp))
+    if (!isNaN(t)) {
+      ts = t
+      tsText = line.slice(0, sp)
+      body = line.slice(sp + 1)
+    }
+  }
+  const clean = stripAnsi(body)
+  const p = analyze(clean, cut)
+
+  const max = p.format === 'text' || p.format === 'http' ? TEXT_CHARS : MSG_CHARS
+  const msg = p.msg.length > max ? p.msg.slice(0, max) : p.msg
+  let breaks = 0
+  for (let i = msg.indexOf('\n'); i >= 0; i = msg.indexOf('\n', i + 1)) breaks++
+
+  const fields: [string, string][] = []
+  let count = 0
+  let len = msg.length
+  let used = 0
+  const add = (k: string, v: unknown): boolean => {
+    if (fields.length >= FIELD_COUNT || used >= FIELD_CHARS) return false
+    const b = typeof v === 'number' && Number.isInteger(v) && !Number.isSafeInteger(v) ? exactInteger(clean, k, v) : brief(v)
+    fields.push([k, b])
+    used += k.length + b.length + 2
+    return true
+  }
+  if (p.obj) {
+    const obj = p.obj
+    const skip = p.skip!
+    const first = FIRST_KEYS.filter((k) => obj[k] !== undefined && obj[k] !== null && obj[k] !== '' && !skip.includes(k))
+    for (const k of first) add(k, obj[k])
+    for (const k in obj) {
+      if (skip.includes(k)) continue
+      count++
+      if (!first.includes(k)) add(k, obj[k])
+    }
+  } else {
+    count = p.fields.length
+    for (const [k, v] of p.fields) if (!add(k, v)) break
+  }
+  len += used
+
+  const rec: LogRecord = {
+    id: ++seq,
+    container,
+    raw: body,
+    text: clean,
+    ts,
+    tsText,
+    level: p.level,
+    msg,
+    more: p.msg.length - msg.length,
+    breaks,
+    fields,
+    rest: p.scanned ? -1 : count - fields.length,
+    count,
+    len,
+    format: p.format,
+  }
+  if (p.httpStatus) rec.httpStatus = p.httpStatus
+  if (cut) rec.cut = true
   return rec
+}
+
+// A line that Bunting adds to the list, for example to show a gap.
+export function noteLine(text: string): LogRecord {
+  return { id: ++seq, container: '', raw: text, text, ts: 0, tsText: '', level: '', msg: text, more: 0, breaks: 0, fields: [], rest: 0, count: 0, len: text.length, format: 'note' }
+}
+
+// True if the user can open the line to see more than the summary shows.
+export function canOpen(r: LogRecord): boolean {
+  return r.format !== 'note' && (r.count > 0 || r.rest !== 0 || r.more > 0)
+}
+
+// The structured content of a line, for the tree that shows an open line.
+// For a JSON line this is the document. For other formats it is an object
+// made from the fields. null: the line has no structure (or it is JSON
+// that is not complete), and the view shows lineText().
+export function lineValue(r: LogRecord): Record<string, unknown> | null {
+  if (r.format === 'json') {
+    try {
+      const v = parseJson(r.text.trim())
+      return v && typeof v === 'object' ? (v as Record<string, unknown>) : null
+    } catch {
+      return null
+    }
+  }
+  if (r.format === 'text' || r.format === 'http' || r.format === 'note') return null
+  const p = analyze(r.text, false)
+  if (!p.fields.length) return null
+  const out: Record<string, unknown> = {}
+  if (p.msg) out.message = p.msg
+  for (const [k, v] of p.fields) out[k] = v
+  return out
+}
+
+// The text of an open line that has no structure.
+export function lineText(r: LogRecord): string {
+  return r.text.length > OPEN_TEXT_CHARS ? r.text.slice(0, OPEN_TEXT_CHARS) : r.text
 }
 
 function findQuoteEnd(s: string): number {
@@ -269,7 +436,9 @@ export function escapeHtml(s: string): string {
   return s.replace(/[&<>"]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;'))
 }
 
-export function ansiToHtml(s: string): string {
+// max cuts the text. The cut is not in the middle of a color code.
+export function ansiToHtml(s: string, max = 0): string {
+  if (max > 0 && s.length > max) s = s.slice(0, max).replace(/\x1b(?:\[[0-9;?]*)?$/, '')
   if (s.indexOf('\x1b') < 0) return escapeHtml(s)
   let out = ''
   let open = false

@@ -22,6 +22,7 @@ const DEFAULT_SETTINGS: Settings = {
   logTail: 500,
   logWrap: true,
   logTimestamps: true,
+  logFormat: 'compact',
   namespaces: {},
   sidebarWidth: 232,
   collapsed: {},
@@ -59,7 +60,14 @@ class AppState {
 
   async init() {
     wireEvents()
-    setInterval(() => (this.now = Date.now()), 1000)
+    // The clock for relative times ("5m ago"). It stops while the window is
+    // hidden, because each tick makes the visible times render again.
+    setInterval(() => {
+      if (!document.hidden) this.now = Date.now()
+    }, 1000)
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) this.now = Date.now()
+    })
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
     this.systemDark = mq.matches
     mq.addEventListener('change', (e) => (this.systemDark = e.matches))

@@ -11,22 +11,48 @@
 
   let s = $state<Summary | null>(null)
   let error = $state('')
-  let timer: ReturnType<typeof setInterval>
+  // The summary reads all nodes and all pods of the cluster. In a large
+  // cluster this takes some seconds. Thus the next refresh starts only
+  // after the last one is complete, it waits longer when the cluster
+  // answers slowly, and there is no refresh while the window is hidden.
+  const REFRESH_MS = 10_000
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let loading = false
+  let alive = true
 
   async function load() {
+    if (loading) return
+    loading = true
+    clearTimeout(timer)
+    const t0 = performance.now()
     try {
-      s = await api.summary(ctx)
+      const r = await api.summary(ctx)
+      if (!alive) return
+      s = r
       error = ''
     } catch (e) {
+      if (!alive) return
       error = errText(e)
+    } finally {
+      loading = false
     }
+    if (!document.hidden) timer = setTimeout(load, Math.max(REFRESH_MS, 5 * (performance.now() - t0)))
+  }
+
+  function onVisible() {
+    if (!document.hidden) load()
+    else clearTimeout(timer)
   }
 
   onMount(() => {
     load()
-    timer = setInterval(load, 10_000)
+    document.addEventListener('visibilitychange', onVisible)
   })
-  onDestroy(() => clearInterval(timer))
+  onDestroy(() => {
+    alive = false
+    clearTimeout(timer)
+    document.removeEventListener('visibilitychange', onVisible)
+  })
 
   type Fmt = (n: number) => string
   const num: Fmt = (n) => `${Math.round(n)}`
