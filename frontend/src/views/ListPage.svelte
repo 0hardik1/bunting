@@ -246,6 +246,15 @@
     selAt = -1
   })
 
+  // The state of the watch, as a word. The tooltip starts with the word,
+  // because a narrow window shows only the dot.
+  const WATCH_WORDS = { loading: 'Loading', live: 'Live', reconnecting: 'Reconnecting', error: 'Not live' }
+  let watch = $derived(table?.status ?? 'loading')
+  let watchTitle = $derived.by(() => {
+    const note = watch === 'live' ? 'changes appear as they happen' : table?.error
+    return note ? `${WATCH_WORDS[watch]}: ${note}` : WATCH_WORDS[watch]
+  })
+
   let apiVersion = $derived(kind ? (kind.group ? `${kind.group}/${kind.version}` : kind.version) : '')
   let doc = $derived(kind && app.settings.kindNotes ? KIND_DOCS[kind.key] : '')
 </script>
@@ -288,16 +297,10 @@
     </div>
     <!-- The state of the watch has a word. A dot alone looks like the health
          dot of a row. -->
-    <span
-      class="live"
-      class:warn={table?.status === 'reconnecting'}
-      class:err={table?.status === 'error'}
-      role="status"
-      title={table?.status === 'live' ? 'Changes appear as they happen' : table?.error || ''}>
-      {#if !table || table.status === 'loading'}<span class="spinner"></span><span class="word">Loading</span>
-      {:else if table.status === 'live'}<span class="dot ok"></span><span class="word">Live</span>
-      {:else if table.status === 'reconnecting'}<span class="dot warn pulse"></span><span class="word">Reconnecting</span>
-      {:else}<span class="dot err"></span><span class="word">Not live</span>{/if}
+    <span class="live" class:warn={watch === 'reconnecting'} class:err={watch === 'error'} role="status" title={watchTitle}>
+      {#if watch === 'loading'}<span class="spinner"></span>
+      {:else}<span class="dot {watch === 'live' ? 'ok' : watch === 'reconnecting' ? 'warn pulse' : 'err'}"></span>{/if}
+      <span class="word">{WATCH_WORDS[watch]}</span>
     </span>
   </header>
 
