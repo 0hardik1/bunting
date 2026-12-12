@@ -250,6 +250,12 @@
   // because a narrow window shows only the dot.
   const WATCH_WORDS = { loading: 'Loading', live: 'Live', reconnecting: 'Reconnecting', error: 'Not live' }
   let watch = $derived(table?.status ?? 'loading')
+  // A narrow bar has no room for the word. The limit is the width of the
+  // bar in a window of 1000 px with the default sidebar. The width of the
+  // window is not sufficient, because the user can make the sidebar wider.
+  const WORD_MIN_BAR = 710
+  let barWidth = $state(0)
+  let compact = $derived(barWidth > 0 && barWidth <= WORD_MIN_BAR)
   let watchTitle = $derived.by(() => {
     const note = watch === 'live' ? 'changes appear as they happen' : table?.error
     return note ? `${WATCH_WORDS[watch]}: ${note}` : WATCH_WORDS[watch]
@@ -262,7 +268,7 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="page">
-  <header class="bar drag">
+  <header class="bar drag" bind:clientWidth={barWidth}>
     <!-- The name of the list comes first, at the same place as the title of
          the other pages. The filter is next to it, above the names that it
          filters. -->
@@ -299,7 +305,7 @@
          dot of a row. A kind that the cluster does not have has no watch,
          thus it has no state. -->
     {#if kind}
-      <span class="live" class:warn={watch === 'reconnecting'} class:err={watch === 'error'} role="status" title={watchTitle}>
+      <span class="live" class:compact class:warn={watch === 'reconnecting'} class:err={watch === 'error'} role="status" title={watchTitle}>
         {#if watch === 'loading'}<span class="spinner"></span>
         {:else}<span class="dot {watch === 'live' ? 'ok' : watch === 'reconnecting' ? 'warn pulse' : 'err'}"></span>{/if}
         <span class="word">{WATCH_WORDS[watch]}</span>
@@ -445,11 +451,9 @@
   .live.err {
     color: var(--err);
   }
-  /* A small window has no room for the word. The title is more important. */
-  @media (max-width: 1000px) {
-    .live .word {
-      display: none;
-    }
+  /* A narrow bar has no room for the word. The title is more important. */
+  .live.compact .word {
+    display: none;
   }
   .title {
     display: flex;
