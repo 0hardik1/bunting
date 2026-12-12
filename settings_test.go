@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -52,6 +53,11 @@ func TestKindNotesDefault(t *testing.T) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The test writes a settings file. On a system where HOME does not move
+	// the config folder, that file would be the real file of the user.
+	if !strings.HasPrefix(dir, home) {
+		t.Skipf("the config folder %s is not in the test home", dir)
 	}
 	path := filepath.Join(dir, "Bunting", "settings.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
