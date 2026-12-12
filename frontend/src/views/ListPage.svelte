@@ -296,12 +296,15 @@
       {/if}
     </div>
     <!-- The state of the watch has a word. A dot alone looks like the health
-         dot of a row. -->
-    <span class="live" class:warn={watch === 'reconnecting'} class:err={watch === 'error'} role="status" title={watchTitle}>
-      {#if watch === 'loading'}<span class="spinner"></span>
-      {:else}<span class="dot {watch === 'live' ? 'ok' : watch === 'reconnecting' ? 'warn pulse' : 'err'}"></span>{/if}
-      <span class="word">{WATCH_WORDS[watch]}</span>
-    </span>
+         dot of a row. A kind that the cluster does not have has no watch,
+         thus it has no state. -->
+    {#if kind}
+      <span class="live" class:warn={watch === 'reconnecting'} class:err={watch === 'error'} role="status" title={watchTitle}>
+        {#if watch === 'loading'}<span class="spinner"></span>
+        {:else}<span class="dot {watch === 'live' ? 'ok' : watch === 'reconnecting' ? 'warn pulse' : 'err'}"></span>{/if}
+        <span class="word">{WATCH_WORDS[watch]}</span>
+      </span>
+    {/if}
   </header>
 
   {#if doc || apiVersion}
