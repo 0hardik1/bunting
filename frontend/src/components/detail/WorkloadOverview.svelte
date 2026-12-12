@@ -200,7 +200,10 @@
               {:else}
                 {@const failed = (o?.status?.conditions ?? []).some((c: any) => c.type === 'Failed' && c.status === 'True')}
                 {@const done = (o?.status?.conditions ?? []).some((c: any) => c.type === 'Complete' && c.status === 'True')}
-                <td class="tone-{failed ? 'err' : done ? 'ok' : 'warn'}">{failed ? 'Failed' : done ? 'Complete' : 'Running'}</td>
+                <!-- The rows of this table have no dot, so the word shows the
+                     health. The tone is on a span: a healthy word in a table
+                     cell is quiet, see td.tone-ok in app.css. -->
+                <td><span class="tone-{failed ? 'err' : done ? 'ok' : 'warn'}">{failed ? 'Failed' : done ? 'Complete' : 'Running'}</span></td>
                 <td class="num">{o?.status?.succeeded ?? 0} / {o?.spec?.completions ?? 1}</td>
               {/if}
               <td class="muted">{age(r.created, app.now)}</td>
