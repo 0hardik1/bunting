@@ -93,7 +93,17 @@
     return out
   })
 
-  let template = $derived(cols.map((c, i) => (i === cols.length - 1 ? `minmax(${c.width}px, 1fr)` : `${c.width}px`)).join(' ') + ' 36px')
+  // Each column keeps its measured width. In a wide window the spare width
+  // goes to the last column when it holds text: it can then show more of a
+  // long value. A last column with a number or an age aligns to the right.
+  // It keeps its width, so that it stays next to its neighbor, and the spare
+  // width goes to an empty track before the actions.
+  let template = $derived.by(() => {
+    const last = cols.length - 1
+    const grow = last >= 0 && !cols[last].right
+    const tracks = cols.map((c, i) => (grow && i === last ? `minmax(${c.width}px, 1fr)` : `${c.width}px`))
+    return `${tracks.join(' ')} ${grow ? '0' : 'minmax(0, 1fr)'} 36px`
+  })
   let minWidth = $derived(cols.reduce((n, c) => n + c.width, 0) + 36 + 24)
 
   // The sort value of a row for one column.
@@ -283,6 +293,7 @@
             </button>
           {/each}
           <span></span>
+          <span></span>
         </div>
       {/snippet}
       {#snippet row(r: Row, i: number)}
@@ -312,6 +323,7 @@
               <span class="td tone-{toneFor(c.label, v, done)}" class:right={c.right} class:num={c.right} title={v}>{v}</span>
             {/if}
           {/each}
+          <span></span>
           <span class="td act">
             {#if kind.key === 'pods' || LOG_WORKLOADS.includes(kind.key)}
               <button
