@@ -44,6 +44,29 @@ func TestSettingsMigrateFromKubeview(t *testing.T) {
 	}
 }
 
+// A settings file from before the kindNotes key keeps the explanations on.
+func TestKindNotesDefault(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "Bunting", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for content, want := range map[string]bool{`{"theme":"dark"}`: true, `{"kindNotes":false}`: false, `{"kindNotes":true}`: true} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := newSettingsStore().s.KindNotes; got != want {
+			t.Errorf("settings %s: KindNotes = %v, want %v", content, got, want)
+		}
+	}
+}
+
 func TestNormalizeLogFormat(t *testing.T) {
 	for in, want := range map[string]string{"": "compact", "bogus": "compact", "compact": "compact", "expanded": "expanded", "raw": "raw"} {
 		if got := normalize(Settings{LogFormat: in}).LogFormat; got != want {

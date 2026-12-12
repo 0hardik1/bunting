@@ -75,7 +75,7 @@ You do this only one time. Updates that you download later need the same step.
 
 ![The Pods list for all namespaces, with a short explanation of what a pod is.](docs/screenshots/pods.png)
 
-*Each list starts with a short explanation of its kind. A pod that crashes shows in red. A finished pod shows in gray.*
+*Each list starts with a short explanation of its kind. You can turn the explanations off in Settings. A pod that crashes shows in red. A finished pod shows in gray.*
 
 ### Object pages
 

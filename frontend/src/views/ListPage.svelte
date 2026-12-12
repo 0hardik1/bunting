@@ -213,7 +213,7 @@
   })
 
   let apiVersion = $derived(kind ? (kind.group ? `${kind.group}/${kind.version}` : kind.version) : '')
-  let doc = $derived(kind ? KIND_DOCS[kind.key] : '')
+  let doc = $derived(kind && app.settings.kindNotes ? KIND_DOCS[kind.key] : '')
 </script>
 
 <svelte:window onkeydown={onKey} />
