@@ -357,6 +357,13 @@ a:hover {
 .tone-muted {
   color: var(--text-3);
 }
+/* In a table, the dot of a row shows that the row is healthy. The healthy
+   words stay quiet, so that a warning or an error is the only color in its
+   column. */
+td.tone-ok,
+.td.tone-ok {
+  color: var(--text-2);
+}
 
 .dot {
   display: inline-block;
