@@ -6,10 +6,12 @@
 // of an object makes a new row object, see LiveTable.)
 
 // The sort value of one cell: a number when the text starts with one, and
-// the text.
+// the text. A value can have a second text, t. It gives the order of the
+// rows that have the same first text.
 export interface SortValue {
   n: number
   s: string
+  t?: string
 }
 
 export function sortValue(text: string): SortValue {
@@ -18,11 +20,19 @@ export function sortValue(text: string): SortValue {
   return { n: numeric ? parseFloat(text) : NaN, s: text }
 }
 
+// The sort value of a name. A name is text, also when it starts with a
+// digit: "2048-game" and "2048-web" are not the same number. The collator
+// puts the numbers in a name in the order of their values. then is the
+// second text: the name of an object, when the first text is its namespace.
+export function nameValue(name: string, then?: string): SortValue {
+  return { n: NaN, s: name, t: then }
+}
+
 const collator = new Intl.Collator(undefined, { numeric: true })
 
 export function compareValues(a: SortValue, b: SortValue): number {
   if (!isNaN(a.n) && !isNaN(b.n)) return a.n - b.n
-  return collator.compare(a.s, b.s)
+  return collator.compare(a.s, b.s) || (a.t === undefined || b.t === undefined ? 0 : collator.compare(a.t, b.t))
 }
 
 interface Entry<R> {

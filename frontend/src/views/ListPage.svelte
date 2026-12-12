@@ -9,7 +9,7 @@
   import { LOG_WORKLOADS } from '../lib/logsources'
   import { age, cellText, columnLabel } from '../lib/format'
   import { isDone, rowTone, toneFor } from '../lib/status'
-  import { RowFilter, RowSorter, sortValue, type SortValue } from '../lib/tablesort'
+  import { RowFilter, RowSorter, nameValue, sortValue, type SortValue } from '../lib/tablesort'
   import { app } from '../lib/state.svelte'
   import type { ClusterInfo, ClusterRoute, Row } from '../lib/types'
 
@@ -30,6 +30,7 @@
 
   let filter = $state('')
   let wide = $state(false)
+  // The column that the user sorts by. null: the default sort, see sortCol.
   let sortBy = $state<string | null>(null)
   let sortDesc = $state(false)
   let sel = $state(-1)
@@ -93,13 +94,27 @@
     return out
   })
 
-  let template = $derived(cols.map((c, i) => (i === cols.length - 1 ? `minmax(${c.width}px, 1fr)` : `${c.width}px`)).join(' ') + ' 36px')
+  // Each column keeps its measured width. In a wide window the spare width
+  // goes to the last column when it holds text: it can then show more of a
+  // long value. A last column with a number or an age aligns to the right.
+  // It keeps its width, so that it stays next to its neighbor, and the spare
+  // width goes to an empty track before the actions.
+  let template = $derived.by(() => {
+    const last = cols.length - 1
+    const grow = last >= 0 && !cols[last].right
+    const tracks = cols.map((c, i) => (grow && i === last ? `minmax(${c.width}px, 1fr)` : `${c.width}px`))
+    return `${tracks.join(' ')} ${grow ? '0' : 'minmax(0, 1fr)'} 36px`
+  })
   let minWidth = $derived(cols.reduce((n, c) => n + c.width, 0) + 36 + 24)
 
-  // The sort value of a row for one column.
+  // The sort value of a row for one column. A namespace has the name as its
+  // second text, so that the objects of one namespace are in the order of
+  // their names.
   function sortValueOf(r: Row, c: DCol): SortValue {
     if (c.type === 'age') return { n: -Date.parse(r.created), s: '' }
-    return sortValue(c.type === 'ns' ? r.namespace : c.type === 'name' ? r.name : cellText(r.cells[c.idx]))
+    if (c.type === 'ns') return nameValue(r.namespace, r.name)
+    if (c.type === 'name') return nameValue(r.name)
+    return sortValue(cellText(r.cells[c.idx]))
   }
 
   // The filter and the sort keep their work for each row, see tablesort.ts.
@@ -136,25 +151,35 @@
     })
   })
 
-  let sortCol = $derived(sortBy ? cols.find((x) => x.id === sortBy) : undefined)
+  // A list always has a sort, and the header shows it. Before the user
+  // sorts by a column, the sort is by the namespace and then the name when
+  // the list shows the namespaces, and by the name when it does not. A new
+  // object then goes to its place, not to the end of the list. The events
+  // have their own table and their own order.
+  let defaultSort = $derived(isEvents ? '' : cols.some((c) => c.id === '_ns') ? '_ns' : '_name')
+  let sortCol = $derived(cols.find((x) => x.id === sortBy) ?? cols.find((x) => x.id === defaultSort))
+  let desc = $derived(sortDesc && sortCol?.id === sortBy)
   // The sort depends on the column, not on its measured width.
-  let sortSpec = $derived(sortCol ? `${sortCol.id}:${sortCol.type}:${sortCol.idx}:${sortDesc ? 'd' : 'a'}` : '')
+  let sortSpec = $derived(sortCol ? `${sortCol.id}:${sortCol.type}:${sortCol.idx}:${desc ? 'd' : 'a'}` : '')
 
   let filtered = $derived.by(() => {
     const rows = matching
     if (!sortSpec) return rows
     const c = untrack(() => sortCol)!
-    return sorter.sort(rows, sortSpec, (r) => sortValueOf(r, c), sortDesc)
+    return sorter.sort(rows, sortSpec, (r) => sortValueOf(r, c), desc)
   })
 
+  // A click on a header sorts by its column: first up, then down. The next
+  // click goes back to the default sort.
   function setSort(id: string) {
-    if (sortBy === id) {
-      if (sortDesc) {
-        sortBy = null
-        sortDesc = false
-      } else sortDesc = true
-    } else {
+    if (sortCol?.id !== id) {
       sortBy = id
+      sortDesc = false
+    } else if (!desc) {
+      sortBy = id
+      sortDesc = true
+    } else {
+      sortBy = null
       sortDesc = false
     }
   }
@@ -203,29 +228,16 @@
   })
 
   let apiVersion = $derived(kind ? (kind.group ? `${kind.group}/${kind.version}` : kind.version) : '')
-  let doc = $derived(kind ? KIND_DOCS[kind.key] : '')
+  let doc = $derived(kind && app.settings.kindNotes ? KIND_DOCS[kind.key] : '')
 </script>
 
 <svelte:window onkeydown={onKey} />
 
 <div class="page">
   <header class="bar drag">
-    <!-- The filter comes first, then the name of the list that it filters. -->
-    <label class="field filter no-drag" title="Text matches name, namespace and columns. Use key=value or key!=value to match labels.">
-      <Icon name="filter" size={13} />
-      <input bind:this={filterEl} bind:value={filter} placeholder={kind ? `Filter ${kind.label.toLowerCase()}` : 'Filter'} spellcheck="false" autocomplete="off" />
-      {#if filter}
-        <button class="x" onclick={() => (filter = '')} title="Clear"><Icon name="x" size={12} /></button>
-      {:else}
-        <span class="kbd">/</span>
-      {/if}
-    </label>
-    <span class="live" title={table?.status === 'live' ? 'Live: changes appear as they happen' : table?.error || ''}>
-      {#if table?.status === 'loading'}<span class="spinner"></span>
-      {:else if table?.status === 'live'}<span class="dot ok"></span>
-      {:else if table?.status === 'reconnecting'}<span class="dot warn pulse"></span>
-      {:else}<span class="dot err"></span>{/if}
-    </span>
+    <!-- The name of the list comes first, at the same place as the title of
+         the other pages. The filter is next to it, above the names that it
+         filters. -->
     <div class="title">
       <h1>{kind?.label ?? route.key}</h1>
       {#if table?.loaded}
@@ -240,12 +252,34 @@
         {/if}
       {/if}
     </div>
+    <label class="field filter no-drag" title="Text matches name, namespace and columns. Use key=value or key!=value to match labels.">
+      <Icon name="filter" size={13} />
+      <input bind:this={filterEl} bind:value={filter} placeholder={kind ? `Filter ${kind.label.toLowerCase()}` : 'Filter'} spellcheck="false" autocomplete="off" />
+      {#if filter}
+        <button class="x" onclick={() => (filter = '')} title="Clear"><Icon name="x" size={12} /></button>
+      {:else}
+        <span class="kbd">/</span>
+      {/if}
+    </label>
     <div class="tools no-drag">
       {#if kind?.namespaced}<NamespacePicker ctx={route.ctx} />{/if}
       {#if !isEvents && table && table.columns.some((c) => c.priority > 0)}
         <button class="btn ghost" class:on={wide} onclick={() => (wide = !wide)} title="Show more columns">Wide</button>
       {/if}
     </div>
+    <!-- The state of the watch has a word. A dot alone looks like the health
+         dot of a row. -->
+    <span
+      class="live"
+      class:warn={table?.status === 'reconnecting'}
+      class:err={table?.status === 'error'}
+      role="status"
+      title={table?.status === 'live' ? 'Changes appear as they happen' : table?.error || ''}>
+      {#if !table || table.status === 'loading'}<span class="spinner"></span><span class="word">Loading</span>
+      {:else if table.status === 'live'}<span class="dot ok"></span><span class="word">Live</span>
+      {:else if table.status === 'reconnecting'}<span class="dot warn pulse"></span><span class="word">Reconnecting</span>
+      {:else}<span class="dot err"></span><span class="word">Not live</span>{/if}
+    </span>
   </header>
 
   {#if doc || apiVersion}
@@ -277,11 +311,12 @@
       {#snippet header()}
         <div class="thead" style="grid-template-columns:{template}">
           {#each cols as c (c.id)}
-            <button class="th" class:right={c.right} class:sorted={sortBy === c.id} title={c.desc} onclick={() => setSort(c.id)}>
+            <button class="th" class:right={c.right} class:sorted={sortCol?.id === c.id} title={c.desc} onclick={() => setSort(c.id)}>
               <span>{c.label}</span>
-              {#if sortBy === c.id}<span class="arrow">{sortDesc ? '↓' : '↑'}</span>{/if}
+              {#if sortCol?.id === c.id}<span class="arrow">{desc ? '↓' : '↑'}</span>{/if}
             </button>
           {/each}
+          <span></span>
           <span></span>
         </div>
       {/snippet}
@@ -312,6 +347,7 @@
               <span class="td tone-{toneFor(c.label, v, done)}" class:right={c.right} class:num={c.right} title={v}>{v}</span>
             {/if}
           {/each}
+          <span></span>
           <span class="td act">
             {#if kind.key === 'pods' || LOG_WORKLOADS.includes(kind.key)}
               <button
@@ -356,9 +392,12 @@
     gap: 10px;
     padding: 0 14px 0 20px;
   }
+  /* In a narrow window the filter gets smaller first. The title gets
+     shorter only when the filter has its minimum width. */
   .filter {
-    flex: 0 1 250px;
+    flex: 0 1000 250px;
     min-width: 130px;
+    margin-left: 6px;
   }
   .x {
     display: grid;
@@ -367,10 +406,25 @@
   }
   .live {
     flex: none;
-    display: grid;
-    place-items: center;
-    width: 14px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
     margin-left: 4px;
+    color: var(--text-3);
+    font-size: var(--fs-sm);
+    white-space: nowrap;
+  }
+  .live.warn {
+    color: var(--warn);
+  }
+  .live.err {
+    color: var(--err);
+  }
+  /* A small window has no room for the word. The title is more important. */
+  @media (max-width: 1000px) {
+    .live .word {
+      display: none;
+    }
   }
   .title {
     display: flex;
@@ -414,11 +468,15 @@
     padding: 0 20px 10px;
     border-bottom: 1px solid var(--line-soft);
   }
+  /* The limit is long enough for most explanations to fit in one line. An
+     explanation that needs two lines breaks into lines of similar length,
+     where the web view can do that. */
   .about p {
     margin: 0;
-    max-width: 78ch;
+    max-width: 120ch;
     color: var(--text-3);
     font-size: var(--fs-sm);
+    text-wrap: pretty;
   }
   .api {
     color: var(--text-3);

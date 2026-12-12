@@ -26,6 +26,7 @@ const DEFAULT_SETTINGS: Settings = {
   namespaces: {},
   sidebarWidth: 232,
   collapsed: {},
+  kindNotes: true,
 }
 
 export type Probe = ProbeResult | 'checking'

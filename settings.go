@@ -34,6 +34,8 @@ type Settings struct {
 	Namespaces      map[string]string       `json:"namespaces"`
 	SidebarWidth    int                     `json:"sidebarWidth"`
 	Collapsed       map[string]bool         `json:"collapsed"`
+	// Show the short explanation of a kind above its list.
+	KindNotes bool `json:"kindNotes"`
 }
 
 func defaultSettings() Settings {
@@ -49,6 +51,7 @@ func defaultSettings() Settings {
 		Namespaces:    map[string]string{},
 		SidebarWidth:  232,
 		Collapsed:     map[string]bool{},
+		KindNotes:     true,
 	}
 }
 
