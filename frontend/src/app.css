@@ -90,14 +90,16 @@
   --accent: #1d5fd1;
   --accent-strong: #1d5fd1;
   --accent-text: #ffffff;
-  /* The status colors are also text colors ("Running", "Pending"), so they
-     have a contrast of at least 4.5:1 on each surface. */
-  --ok: #137a4b;
-  --warn: #8f5c00;
-  --err: #c5343a;
-  --ok-bg: rgba(19, 122, 75, 0.1);
-  --warn-bg: rgba(143, 92, 0, 0.1);
-  --err-bg: rgba(197, 52, 58, 0.1);
+  /* The status colors are also text colors ("Running", "Pending"). They
+     have a contrast of at least 4.5:1 where the app shows such text: on the
+     page, the sidebar and the cards, in a row with the pointer on it, in a
+     selected row, and in a badge with its own tint. */
+  --ok: #127548;
+  --warn: #8e5c00;
+  --err: #bd3238;
+  --ok-bg: rgba(18, 117, 72, 0.1);
+  --warn-bg: rgba(142, 92, 0, 0.1);
+  --err-bg: rgba(189, 50, 56, 0.1);
   --focus-ring: 0 0 0 2px rgba(29, 95, 209, 0.45);
   --shadow-pop: 0 18px 50px rgba(0, 0, 0, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.08);
   --flag-edge: rgba(0, 0, 0, 0.14);
