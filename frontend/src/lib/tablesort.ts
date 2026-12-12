@@ -30,9 +30,19 @@ export function nameValue(name: string, then?: string): SortValue {
 
 const collator = new Intl.Collator(undefined, { numeric: true })
 
+// The order of two texts. The collator says that some different texts are
+// equal: "team-01" and "team-1", because it reads the digits as a number.
+// In some locales it also ignores punctuation. Such texts get the order of
+// their characters, so that only identical texts are equal. If not, the
+// objects of two namespaces would mix in the sort by namespace and name.
+function compareText(a: string, b: string): number {
+  if (a === b) return 0
+  return collator.compare(a, b) || (a < b ? -1 : 1)
+}
+
 export function compareValues(a: SortValue, b: SortValue): number {
   if (!isNaN(a.n) && !isNaN(b.n)) return a.n - b.n
-  return collator.compare(a.s, b.s) || (a.t === undefined || b.t === undefined ? 0 : collator.compare(a.t, b.t))
+  return compareText(a.s, b.s) || (a.t === undefined || b.t === undefined ? 0 : compareText(a.t, b.t))
 }
 
 interface Entry<R> {

@@ -52,6 +52,28 @@ test('a namespace sorts with the name as its second text', () => {
   assert.equal(compareValues(nameValue('default', 'a'), nameValue('default')), 0)
 })
 
+test('two namespaces that the collator calls equal do not mix', () => {
+  // The numeric collator reads "01" and "1" as the same number.
+  assert.equal(new Intl.Collator(undefined, { numeric: true }).compare('team-01', 'team-1'), 0)
+  const objs = [
+    { ns: 'team-1', name: 'd' },
+    { ns: 'team-01', name: 'c' },
+    { ns: 'team-1', name: 'b' },
+    { ns: 'team-01', name: 'a' },
+  ]
+  const sorted = objs.map((o) => nameValue(o.ns, o.name)).sort(compareValues)
+  assert.deepEqual(
+    sorted.map((v) => v.s + '/' + v.t),
+    ['team-01/a', 'team-01/c', 'team-1/b', 'team-1/d'],
+  )
+  // Only identical texts are equal, and the order has no contradiction.
+  assert.equal(compareValues(nameValue('team-1'), nameValue('team-1')), 0)
+  assert.ok(compareValues(nameValue('team-01'), nameValue('team-1')) < 0)
+  assert.ok(compareValues(nameValue('team-1'), nameValue('team-01')) > 0)
+  assert.ok(compareValues(nameValue('team-1'), nameValue('team-2')) < 0)
+  assert.ok(compareValues(nameValue('team-01'), nameValue('team-2')) < 0)
+})
+
 test('a new row goes to its place in the sort by namespace and name', () => {
   interface O {
     ns: string
