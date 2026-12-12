@@ -220,7 +220,23 @@
 
 <div class="page">
   <header class="bar drag">
-    <!-- The filter comes first, then the name of the list that it filters. -->
+    <!-- The name of the list comes first, at the same place as the title of
+         the other pages. The filter is next to it, above the names that it
+         filters. -->
+    <div class="title">
+      <h1>{kind?.label ?? route.key}</h1>
+      {#if table?.loaded}
+        <span class="count num" title={table.complete ? 'Shown and total' : 'The list is still loading'}
+          >{filter ? `${filtered.length} of ${table.rows.length}` : table.rows.length}{table.complete ? '' : '…'}</span>
+        {#if table.truncated}
+          <span
+            class="cut"
+            title="The cluster has more objects than this list can show. The list has the first 20,000 objects that the API server returned, and the objects that changed after that.{kind?.namespaced
+              ? ' Pick a namespace to see all objects of that namespace.'
+              : ''}">Not all objects are shown</span>
+        {/if}
+      {/if}
+    </div>
     <label class="field filter no-drag" title="Text matches name, namespace and columns. Use key=value or key!=value to match labels.">
       <Icon name="filter" size={13} />
       <input bind:this={filterEl} bind:value={filter} placeholder={kind ? `Filter ${kind.label.toLowerCase()}` : 'Filter'} spellcheck="false" autocomplete="off" />
@@ -236,20 +252,6 @@
       {:else if table?.status === 'reconnecting'}<span class="dot warn pulse"></span>
       {:else}<span class="dot err"></span>{/if}
     </span>
-    <div class="title">
-      <h1>{kind?.label ?? route.key}</h1>
-      {#if table?.loaded}
-        <span class="count num" title={table.complete ? 'Shown and total' : 'The list is still loading'}
-          >{filter ? `${filtered.length} of ${table.rows.length}` : table.rows.length}{table.complete ? '' : '…'}</span>
-        {#if table.truncated}
-          <span
-            class="cut"
-            title="The cluster has more objects than this list can show. The list has the first 20,000 objects that the API server returned, and the objects that changed after that.{kind?.namespaced
-              ? ' Pick a namespace to see all objects of that namespace.'
-              : ''}">Not all objects are shown</span>
-        {/if}
-      {/if}
-    </div>
     <div class="tools no-drag">
       {#if kind?.namespaced}<NamespacePicker ctx={route.ctx} />{/if}
       {#if !isEvents && table && table.columns.some((c) => c.priority > 0)}
@@ -371,6 +373,7 @@
   .filter {
     flex: 0 1 250px;
     min-width: 130px;
+    margin-left: 6px;
   }
   .x {
     display: grid;
