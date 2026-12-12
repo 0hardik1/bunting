@@ -66,6 +66,7 @@ You do this only one time. Updates that you download later need the same step.
 - Lists for all resource kinds, including custom resources. The columns come from the API server, so they are the same as the columns of `kubectl get`.
 - Lists update live through watches. Large lists use virtual scrolling, and a long list shows its first rows while the other rows load. A list shows a maximum of 20,000 objects, and it shows a note when the cluster has more.
 - Filter a list by text or by labels (`app=web`, `tier!=db`), sort by a column, and pick a namespace.
+- A list starts in the order of the names. A list of all namespaces starts in the order of the namespaces, and then the names. The header shows the sort, and a new object goes to its place in the list.
 - **Health** shows nodes, pods and workloads that are not ready, and the warnings of the last hour.
 - **Capacity** shows the requests and limits of each node, and the live usage if metrics-server is installed.
 
@@ -75,7 +76,7 @@ You do this only one time. Updates that you download later need the same step.
 
 ![The Pods list for all namespaces, with a short explanation of what a pod is.](docs/screenshots/pods.png)
 
-*Each list starts with a short explanation of its kind. A pod that crashes shows in red. A finished pod shows in gray.*
+*Each list starts with a short explanation of its kind. You can turn the explanations off in Settings. A pod that crashes shows in red. A finished pod shows in gray.*
 
 ### Object pages
 

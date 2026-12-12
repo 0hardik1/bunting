@@ -213,6 +213,8 @@ export interface Settings {
   namespaces: Record<string, string>
   sidebarWidth: number
   collapsed: Record<string, boolean>
+  // Show the short explanation of a kind above its list.
+  kindNotes: boolean
 }
 
 export interface Amount {

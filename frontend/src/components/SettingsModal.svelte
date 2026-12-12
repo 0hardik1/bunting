@@ -85,6 +85,10 @@
             <button class:on={app.settings.startup === 'last'} onclick={() => set('startup', 'last')}>Last context</button>
           </div>
         </div>
+        <div class="opt">
+          <div><strong>Explain each kind</strong><p>Show a short explanation of the kind above each list.</p></div>
+          <input type="checkbox" aria-label="Explain each kind" checked={app.settings.kindNotes} onchange={(e) => set('kindNotes', e.currentTarget.checked)} />
+        </div>
         <div class="about">
           <p><strong>Bunting is read-only.</strong> It lists, watches and reads objects and logs. It does not create, change or delete anything in your clusters, and it never writes to your kubeconfig files.</p>
           <p>Settings are stored in <span class="mono">~/Library/Application Support/Bunting/settings.json</span>.</p>
