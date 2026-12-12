@@ -74,11 +74,14 @@ export function hex(name: string): string {
   return FLAG_COLORS[name] ?? name
 }
 
-// The band at the top of a cluster view repeats the flag colors.
+// The band at the top of a cluster view repeats the flag colors in short
+// segments, like a line of pennants. One long segment for each color looks
+// like a progress bar that stopped.
+const BAND_SEGMENT = 48
+
 export function bandGradient(f: FlagSpec): string {
   const cs = f.pattern === 7 ? f.colors.slice(0, 3) : f.colors.slice(0, 2)
-  const step = 100 / cs.length
-  return `linear-gradient(90deg, ${cs
-    .map((c, i) => `${hex(c)} ${i * step}%, ${hex(c)} ${(i + 1) * step}%`)
+  return `repeating-linear-gradient(90deg, ${cs
+    .map((c, i) => `${hex(c)} ${i * BAND_SEGMENT}px ${(i + 1) * BAND_SEGMENT}px`)
     .join(', ')})`
 }
