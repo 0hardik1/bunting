@@ -385,6 +385,11 @@
   .hint.mono {
     font-size: 11px;
   }
+  /* --text-3 has too little contrast on the selected row of this panel:
+     4.05:1 in the dark theme. */
+  .it.sel .hint {
+    color: var(--text-2);
+  }
   .none {
     padding: 20px 12px;
     color: var(--text-3);

@@ -34,8 +34,11 @@
   --line-soft: #272a30;
   --text: #ecebe6;
   --text-2: #a8acb4;
-  /* The quietest text. Its contrast is at least 4.5:1 on each surface,
-     also on --surface-2, because it is used for 11 and 12 px text. */
+  /* The quietest text. It is used for 11 and 12 px text, so its contrast
+     is at least 4.5:1 on the page, the rail, the sidebar, the cards and
+     --surface-2, and in a list row that is selected or has the pointer on
+     it. On a selected row of a card or a panel it is lower (4.0:1): use
+     --text-2 there. */
   --text-3: #9096a0;
   /* Marks that are not text: the dot of a row without status, the
      scrollbar. */
