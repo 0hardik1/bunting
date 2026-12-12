@@ -10,6 +10,7 @@
   import { age, cellText, columnLabel } from '../lib/format'
   import { isDone, rowTone, toneFor } from '../lib/status'
   import { RowFilter, RowSorter, nameValue, sortValue, type SortValue } from '../lib/tablesort'
+  import { stepSelection } from '../lib/selection'
   import { app } from '../lib/state.svelte'
   import type { ClusterInfo, ClusterRoute, Row } from '../lib/types'
 
@@ -33,7 +34,8 @@
   // The column that the user sorts by. null: the default sort, see sortCol.
   let sortBy = $state<string | null>(null)
   let sortDesc = $state(false)
-  let sel = $state(-1)
+  // The object that the arrow keys selected, see sel.
+  let selUid = $state('')
   let filterEl: HTMLInputElement | undefined = $state()
   let vlist: VirtualList<Row> | undefined = $state()
 
@@ -184,16 +186,32 @@
     }
   }
 
+  // The selection is an object, not a row number. The list has a sort, so
+  // an object that comes or goes moves the rows after it. A row number
+  // would then select a different object, and Enter would open it.
+  //
+  // selAt is the last row of the selected object. When the object goes
+  // away, no row is selected, and the arrow keys continue from selAt.
+  let selAt = -1
+  let sel = $derived.by(() => {
+    if (!selUid) return -1
+    const i = filtered.findIndex((r) => r.uid === selUid)
+    if (i >= 0) selAt = i
+    return i
+  })
+
   function open(r: Row, tab?: string) {
     if (!kind) return
     app.openObject(route.ctx, kind.key, r.namespace, r.name, tab)
   }
 
   async function moveSel(d: number) {
-    if (!filtered.length) return
-    sel = Math.min(filtered.length - 1, Math.max(0, sel + d))
+    const i = stepSelection(filtered.length, sel, selAt, d)
+    if (i < 0) return
+    selUid = filtered[i].uid
+    selAt = i
     await tick()
-    vlist?.scrollToIndex(sel)
+    vlist?.scrollToIndex(i)
   }
 
   function onKey(e: KeyboardEvent) {
@@ -224,7 +242,8 @@
 
   $effect(() => {
     filter
-    sel = -1
+    selUid = ''
+    selAt = -1
   })
 
   let apiVersion = $derived(kind ? (kind.group ? `${kind.group}/${kind.version}` : kind.version) : '')
