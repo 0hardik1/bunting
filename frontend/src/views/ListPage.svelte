@@ -453,11 +453,15 @@
     padding: 0 20px 10px;
     border-bottom: 1px solid var(--line-soft);
   }
+  /* The limit is long enough for most explanations to fit in one line. An
+     explanation that needs two lines breaks into lines of similar length,
+     where the web view can do that. */
   .about p {
     margin: 0;
-    max-width: 78ch;
+    max-width: 120ch;
     color: var(--text-3);
     font-size: var(--fs-sm);
+    text-wrap: pretty;
   }
   .api {
     color: var(--text-3);
