@@ -246,18 +246,25 @@
         <span class="kbd">/</span>
       {/if}
     </label>
-    <span class="live" title={table?.status === 'live' ? 'Live: changes appear as they happen' : table?.error || ''}>
-      {#if table?.status === 'loading'}<span class="spinner"></span>
-      {:else if table?.status === 'live'}<span class="dot ok"></span>
-      {:else if table?.status === 'reconnecting'}<span class="dot warn pulse"></span>
-      {:else}<span class="dot err"></span>{/if}
-    </span>
     <div class="tools no-drag">
       {#if kind?.namespaced}<NamespacePicker ctx={route.ctx} />{/if}
       {#if !isEvents && table && table.columns.some((c) => c.priority > 0)}
         <button class="btn ghost" class:on={wide} onclick={() => (wide = !wide)} title="Show more columns">Wide</button>
       {/if}
     </div>
+    <!-- The state of the watch has a word. A dot alone looks like the health
+         dot of a row. -->
+    <span
+      class="live"
+      class:warn={table?.status === 'reconnecting'}
+      class:err={table?.status === 'error'}
+      role="status"
+      title={table?.status === 'live' ? 'Changes appear as they happen' : table?.error || ''}>
+      {#if !table || table.status === 'loading'}<span class="spinner"></span><span class="word">Loading</span>
+      {:else if table.status === 'live'}<span class="dot ok"></span><span class="word">Live</span>
+      {:else if table.status === 'reconnecting'}<span class="dot warn pulse"></span><span class="word">Reconnecting</span>
+      {:else}<span class="dot err"></span><span class="word">Not live</span>{/if}
+    </span>
   </header>
 
   {#if doc || apiVersion}
@@ -370,8 +377,10 @@
     gap: 10px;
     padding: 0 14px 0 20px;
   }
+  /* In a narrow window the filter gets smaller first. The title gets
+     shorter only when the filter has its minimum width. */
   .filter {
-    flex: 0 1 250px;
+    flex: 0 1000 250px;
     min-width: 130px;
     margin-left: 6px;
   }
@@ -382,10 +391,25 @@
   }
   .live {
     flex: none;
-    display: grid;
-    place-items: center;
-    width: 14px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
     margin-left: 4px;
+    color: var(--text-3);
+    font-size: var(--fs-sm);
+    white-space: nowrap;
+  }
+  .live.warn {
+    color: var(--warn);
+  }
+  .live.err {
+    color: var(--err);
+  }
+  /* A small window has no room for the word. The title is more important. */
+  @media (max-width: 1000px) {
+    .live .word {
+      display: none;
+    }
   }
   .title {
     display: flex;
