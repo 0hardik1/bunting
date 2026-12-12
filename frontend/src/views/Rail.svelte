@@ -47,14 +47,28 @@
 </nav>
 
 <style>
+  /* The window controls of macOS are wider than the rail: the last one is
+     above the sidebar. The top of the rail has the color of the sidebar, so
+     that all three controls are on one surface. The dark panel of the rail
+     and its border start below the title bar. */
   .rail {
+    position: relative;
+    isolation: isolate;
     display: flex;
     flex-direction: column;
     align-items: center;
-    background: var(--bg-rail);
-    border-right: 1px solid var(--line-soft);
+    background: var(--bg-side);
     --flag-ring: var(--bg-rail);
     min-height: 0;
+  }
+  .rail::before {
+    content: '';
+    position: absolute;
+    inset: var(--titlebar) 0 0 0;
+    z-index: -1;
+    background: var(--bg-rail);
+    border-right: 1px solid var(--line-soft);
+    border-top-right-radius: 10px;
   }
   .top {
     height: var(--titlebar);
@@ -66,6 +80,7 @@
     place-items: center;
     width: 36px;
     height: 36px;
+    margin-top: 8px;
     border-radius: 9px;
     color: var(--text-2);
   }
