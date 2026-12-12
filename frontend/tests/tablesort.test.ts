@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { RowFilter, RowSorter, compareValues, sortValue } from '../src/lib/tablesort.ts'
+import { RowFilter, RowSorter, compareValues, nameValue, sortValue } from '../src/lib/tablesort.ts'
 
 function rng(seed: number) {
   return () => {
@@ -21,6 +21,57 @@ test('sort values: numbers by value, text in natural order', () => {
     sorted.map((v) => v.s),
     ['', '2.5', '9', '10', 'a9', 'a10', 'b'],
   )
+})
+
+test('names: text in natural order, also with a digit first', () => {
+  const names = ['web-10', '2048-web', '10-a', 'web-9', '2048-game', '9-a']
+  // As cell text, the two names that start with 2048 are the same number.
+  assert.equal(compareValues(sortValue('2048-web'), sortValue('2048-game')), 0)
+  assert.deepEqual(
+    names.map((n) => nameValue(n)).sort(compareValues).map((v) => v.s),
+    ['9-a', '10-a', '2048-game', '2048-web', 'web-9', 'web-10'],
+  )
+})
+
+test('a namespace sorts with the name as its second text', () => {
+  const objs = [
+    { ns: 'kube-system', name: 'coredns-9' },
+    { ns: 'default', name: 'web-10' },
+    { ns: 'kube', name: 'zz' },
+    { ns: 'kube-system', name: 'coredns-10' },
+    { ns: 'default', name: 'web-9' },
+    { ns: 'kube-system', name: 'a' },
+  ]
+  const sorted = objs.map((o) => nameValue(o.ns, o.name)).sort(compareValues)
+  assert.deepEqual(
+    sorted.map((v) => v.s + '/' + v.t),
+    ['default/web-9', 'default/web-10', 'kube/zz', 'kube-system/a', 'kube-system/coredns-9', 'kube-system/coredns-10'],
+  )
+  // Without a second text, rows with the same first text are equal.
+  assert.equal(compareValues(nameValue('default'), nameValue('default')), 0)
+  assert.equal(compareValues(nameValue('default', 'a'), nameValue('default')), 0)
+})
+
+test('a new row goes to its place in the sort by namespace and name', () => {
+  interface O {
+    ns: string
+    name: string
+    ord: number
+  }
+  const sorter = new RowSorter<O>((r) => r.ord)
+  const valueOf = (r: O) => nameValue(r.ns, r.name)
+  // The order of the server: by namespace and name. A new row gets the next ord.
+  let rows: O[] = []
+  for (const ns of ['default', 'kube-system', 'web']) for (let i = 0; i < 20; i++) rows.push({ ns, name: 'pod-' + i * 2, ord: rows.length })
+  const names = (rs: O[]) => rs.map((r) => r.ns + '/' + r.name)
+  const first = sorter.sort(rows, 'ns', valueOf, false)
+  assert.deepEqual(names(first).slice(0, 3), ['default/pod-0', 'default/pod-2', 'default/pod-4'])
+  rows = [...rows, { ns: 'default', name: 'pod-3', ord: rows.length }]
+  const got = names(sorter.sort(rows, 'ns', valueOf, false))
+  assert.deepEqual(got.slice(0, 4), ['default/pod-0', 'default/pod-2', 'default/pod-3', 'default/pod-4'])
+  assert.equal(got.length, 61)
+  const want = rows.slice().sort((a, b) => compareValues(valueOf(a), valueOf(b)) || a.ord - b.ord)
+  assert.deepEqual(got, names(want))
 })
 
 test('the result of the incremental sort is the result of a sort of all rows', () => {

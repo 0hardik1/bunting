@@ -9,7 +9,7 @@
   import { LOG_WORKLOADS } from '../lib/logsources'
   import { age, cellText, columnLabel } from '../lib/format'
   import { isDone, rowTone, toneFor } from '../lib/status'
-  import { RowFilter, RowSorter, sortValue, type SortValue } from '../lib/tablesort'
+  import { RowFilter, RowSorter, nameValue, sortValue, type SortValue } from '../lib/tablesort'
   import { app } from '../lib/state.svelte'
   import type { ClusterInfo, ClusterRoute, Row } from '../lib/types'
 
@@ -30,6 +30,7 @@
 
   let filter = $state('')
   let wide = $state(false)
+  // The column that the user sorts by. null: the default sort, see sortCol.
   let sortBy = $state<string | null>(null)
   let sortDesc = $state(false)
   let sel = $state(-1)
@@ -106,10 +107,14 @@
   })
   let minWidth = $derived(cols.reduce((n, c) => n + c.width, 0) + 36 + 24)
 
-  // The sort value of a row for one column.
+  // The sort value of a row for one column. A namespace has the name as its
+  // second text, so that the objects of one namespace are in the order of
+  // their names.
   function sortValueOf(r: Row, c: DCol): SortValue {
     if (c.type === 'age') return { n: -Date.parse(r.created), s: '' }
-    return sortValue(c.type === 'ns' ? r.namespace : c.type === 'name' ? r.name : cellText(r.cells[c.idx]))
+    if (c.type === 'ns') return nameValue(r.namespace, r.name)
+    if (c.type === 'name') return nameValue(r.name)
+    return sortValue(cellText(r.cells[c.idx]))
   }
 
   // The filter and the sort keep their work for each row, see tablesort.ts.
@@ -146,25 +151,35 @@
     })
   })
 
-  let sortCol = $derived(sortBy ? cols.find((x) => x.id === sortBy) : undefined)
+  // A list always has a sort, and the header shows it. Before the user
+  // sorts by a column, the sort is by the namespace and then the name when
+  // the list shows the namespaces, and by the name when it does not. A new
+  // object then goes to its place, not to the end of the list. The events
+  // have their own table and their own order.
+  let defaultSort = $derived(isEvents ? '' : cols.some((c) => c.id === '_ns') ? '_ns' : '_name')
+  let sortCol = $derived(cols.find((x) => x.id === sortBy) ?? cols.find((x) => x.id === defaultSort))
+  let desc = $derived(sortDesc && sortCol?.id === sortBy)
   // The sort depends on the column, not on its measured width.
-  let sortSpec = $derived(sortCol ? `${sortCol.id}:${sortCol.type}:${sortCol.idx}:${sortDesc ? 'd' : 'a'}` : '')
+  let sortSpec = $derived(sortCol ? `${sortCol.id}:${sortCol.type}:${sortCol.idx}:${desc ? 'd' : 'a'}` : '')
 
   let filtered = $derived.by(() => {
     const rows = matching
     if (!sortSpec) return rows
     const c = untrack(() => sortCol)!
-    return sorter.sort(rows, sortSpec, (r) => sortValueOf(r, c), sortDesc)
+    return sorter.sort(rows, sortSpec, (r) => sortValueOf(r, c), desc)
   })
 
+  // A click on a header sorts by its column: first up, then down. The next
+  // click goes back to the default sort.
   function setSort(id: string) {
-    if (sortBy === id) {
-      if (sortDesc) {
-        sortBy = null
-        sortDesc = false
-      } else sortDesc = true
-    } else {
+    if (sortCol?.id !== id) {
       sortBy = id
+      sortDesc = false
+    } else if (!desc) {
+      sortBy = id
+      sortDesc = true
+    } else {
+      sortBy = null
       sortDesc = false
     }
   }
@@ -296,9 +311,9 @@
       {#snippet header()}
         <div class="thead" style="grid-template-columns:{template}">
           {#each cols as c (c.id)}
-            <button class="th" class:right={c.right} class:sorted={sortBy === c.id} title={c.desc} onclick={() => setSort(c.id)}>
+            <button class="th" class:right={c.right} class:sorted={sortCol?.id === c.id} title={c.desc} onclick={() => setSort(c.id)}>
               <span>{c.label}</span>
-              {#if sortBy === c.id}<span class="arrow">{sortDesc ? '↓' : '↑'}</span>{/if}
+              {#if sortCol?.id === c.id}<span class="arrow">{desc ? '↓' : '↑'}</span>{/if}
             </button>
           {/each}
           <span></span>
