@@ -338,7 +338,8 @@
       key={(r) => r.uid}
       rowHeight={30}
       headerHeight={32}
-      {minWidth}>
+      {minWidth}
+      view={`${sortSpec}|${ns}|${filter}`}>
       {#snippet header()}
         <div class="thead" style="grid-template-columns:{template}">
           {#each cols as c (c.id)}

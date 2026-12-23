@@ -70,7 +70,8 @@ export class LiveTable {
   // True while a new list replaces rows from the cache. The old rows stay
   // in view until the new list is complete.
   private staging = false
-  // The watch is not connected. A later change shows that it works again.
+  // The watch is not connected. Only the status "live" ends this. Changes
+  // do not: they can come from before the failure and arrive after it.
   private down = false
 
   constructor(
@@ -148,7 +149,7 @@ export class LiveTable {
       this.down = true
       this.status = 'reconnecting'
       if (e.error) this.error = e.error
-    } else if (changes) this.down = false
+    } else if (e.status === 'live') this.down = false
     if (e.reset) {
       // A new full list. Changes from before it have no meaning now.
       this.pendReset = e.reset
@@ -169,7 +170,10 @@ export class LiveTable {
       this.pendComplete = true
       if (e.truncated) this.pendTruncated = true
     }
-    if (!changes) return
+    if (!changes) {
+      this.markLive()
+      return
+    }
     if (this.staging && !this.pendComplete) return
     this.staging = false
     this.dirty = true
@@ -263,10 +267,14 @@ export class LiveTable {
       this.truncated = this.pendTruncated
       this.pendTruncated = false
     }
-    if (this.complete && !this.down && this.status !== 'error') {
-      this.status = 'live'
-      this.error = ''
-    }
+    this.markLive()
+  }
+
+  // The table is live when all rows are here and the watch is connected.
+  private markLive() {
+    if (!this.complete || this.down || this.status === 'error') return
+    this.status = 'live'
+    this.error = ''
   }
 
   hold() {
