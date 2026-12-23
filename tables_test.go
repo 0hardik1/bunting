@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -418,6 +419,86 @@ func TestWatchContinuesFromBookmark(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("no watch request at version %s", want)
 		}
+	}
+}
+
+// A watch that fails and connects again tells it, also when no object
+// changes after that.
+func TestWatchTellsThatItIsConnectedAgain(t *testing.T) {
+	var watches atomic.Int32
+	a, events := fakeCluster(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("watch") != "true" {
+			fmt.Fprint(w, podTable("10", "", 0, 3))
+			return
+		}
+		w.(http.Flusher).Flush()
+		if watches.Add(1) == 1 {
+			// The connection breaks in the middle of the stream.
+			panic(http.ErrAbortHandler)
+		}
+		<-r.Context().Done()
+	}))
+	res, err := a.Subscribe(TableRequest{Context: "test", Key: "pods"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Unsubscribe(res.ID)
+	if e := nextSub(t, events); e.Status != "reconnecting" || e.Error == "" {
+		t.Fatalf("first event: %+v, want the status reconnecting with an error", e)
+	}
+	if e := nextSub(t, events); e.Status != "live" || e.Error != "" || e.Reset != nil {
+		t.Fatalf("second event: %+v, want only the status live", e)
+	}
+	// A watch that works sends the status one time only.
+	select {
+	case e := <-events:
+		t.Fatalf("event without a change: %+v", e)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// When the version of the watch is too old and the new list fails, the next
+// try lists again. A watch from the old version would open and tell "live",
+// although it cannot work.
+func TestWatchIsNotLiveBeforeTheNewList(t *testing.T) {
+	var watches, lists atomic.Int32
+	a, events := fakeCluster(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		if q.Get("watch") == "true" {
+			watches.Add(1)
+			if q.Get("resourceVersion") == "10" {
+				fmt.Fprintln(w, `{"type":"ERROR","object":{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Expired","code":410,"message":"too old resource version"}}`)
+				return
+			}
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		switch lists.Add(1) {
+		case 1:
+			fmt.Fprint(w, podTable("10", "", 0, 3))
+		case 2:
+			w.WriteHeader(http.StatusInternalServerError)
+			fmt.Fprint(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"InternalError","code":500,"message":"no leader"}`)
+		default:
+			fmt.Fprint(w, podTable("20", "", 0, 4))
+		}
+	}))
+	res, err := a.Subscribe(TableRequest{Context: "test", Key: "pods"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Unsubscribe(res.ID)
+	if e := nextSub(t, events); e.Status != "reconnecting" {
+		t.Fatalf("first event: %+v, want the status reconnecting", e)
+	}
+	if e := nextSub(t, events); e.Status != "live" || e.Reset == nil || len(e.Reset.Rows) != 4 {
+		t.Fatalf("second event: %+v, want the new list", e)
+	}
+	if n := watches.Load(); n > 2 {
+		t.Errorf("%d watch requests, want one from the old version and one from the new version", n)
 	}
 }
 
