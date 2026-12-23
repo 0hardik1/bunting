@@ -108,6 +108,8 @@ type TableResult struct {
 // SubEvent is sent with the "sub" event name. Reset replaces all rows.
 // Complete tells that all pages of the list have arrived. Truncated comes
 // with Complete: the list stopped at maxRows and the cluster has more.
+// Status is "reconnecting" when the watch fails, and "live" when it is
+// connected again.
 type SubEvent struct {
 	ID        string       `json:"id"`
 	Reset     *TableResult `json:"reset,omitempty"`
@@ -616,13 +618,24 @@ func (a *App) runWatch(ctx context.Context, id string, cl *Cluster, k Kind, req 
 		}
 	}
 
+	// The UI shows that the watch is down until it gets the status "live".
+	// A watch in a quiet cluster can have no change for hours, so the open
+	// connection must send the status, not the next change.
+	down := false
+	opened := func() {
+		if down {
+			down = false
+			a.emit("sub", SubEvent{ID: id, Status: "live"})
+		}
+	}
+
 	backoff := time.Second
 	for ctx.Err() == nil {
 		started := time.Now()
 		var newRV string
 		var err error
 		if rv != "" {
-			newRV, err = cl.watchOnce(ctx, k, req, rv, buf)
+			newRV, err = cl.watchOnce(ctx, k, req, rv, buf, opened)
 			if ctx.Err() != nil {
 				return
 			}
@@ -630,8 +643,14 @@ func (a *App) runWatch(ctx context.Context, id string, cl *Cluster, k Kind, req 
 				rv = newRV
 			}
 		}
-		if errors.Is(err, errGone) || rv == "" {
-			// The watch fell too far behind. List again and replace all rows.
+		if errors.Is(err, errGone) {
+			// The watch fell too far behind, so this version is of no use. If
+			// the list below fails, the next try must list again. A watch from
+			// the old version would open, look connected, and fail at once.
+			rv = ""
+		}
+		if rv == "" {
+			// List again and replace all rows.
 			lctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 			t, lerr := cl.listTable(lctx, req)
 			cancel()
@@ -639,6 +658,7 @@ func (a *App) runWatch(ctx context.Context, id string, cl *Cluster, k Kind, req 
 				sendMu.Lock()
 				buf.take()
 				rv = t.rv
+				down = false
 				a.emit("sub", SubEvent{ID: id, Reset: t, Status: "live", Complete: true})
 				sendMu.Unlock()
 				backoff = time.Second
@@ -647,6 +667,7 @@ func (a *App) runWatch(ctx context.Context, id string, cl *Cluster, k Kind, req 
 			err = lerr
 		}
 		if err != nil {
+			down = true
 			a.emit("sub", SubEvent{ID: id, Status: "reconnecting", Error: friendlyError(err)})
 			if time.Since(started) > time.Minute {
 				backoff = time.Second
@@ -691,8 +712,9 @@ type watchEvent struct {
 }
 
 // watchOnce runs one watch request until the server closes it. It returns
-// the last resource version it saw.
-func (cl *Cluster) watchOnce(ctx context.Context, k Kind, req TableRequest, rv string, buf *deltaBuffer) (string, error) {
+// the last resource version it saw. It calls opened when the server accepts
+// the request.
+func (cl *Cluster) watchOnce(ctx context.Context, k Kind, req TableRequest, rv string, buf *deltaBuffer, opened func()) (string, error) {
 	_, stream, err := cl.tableRequest(ctx, k, req, true, rv, "")
 	if err != nil {
 		if apierrors.IsGone(err) || apierrors.IsResourceExpired(err) {
@@ -701,6 +723,7 @@ func (cl *Cluster) watchOnce(ctx context.Context, k Kind, req TableRequest, rv s
 		return "", err
 	}
 	defer stream.Close()
+	opened()
 	dec := json.NewDecoder(stream)
 	last := ""
 	for {
