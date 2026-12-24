@@ -6,8 +6,9 @@
   import { OPEN_TEXT_CHARS, lineText, lineValue, type LogRecord } from '../lib/logparse'
 
   // The open part of a log line: all fields of the line as a tree, or all
-  // of the text if the line has no fields.
-  let { r, tree, onfilter }: { r: LogRecord; tree: TreeState; onfilter: (text: string) => void } = $props()
+  // of the text if the line has no fields. With onask, the user can ask the
+  // AI about the line.
+  let { r, tree, onfilter, onask }: { r: LogRecord; tree: TreeState; onfilter: (text: string) => void; onask?: () => void } = $props()
 
   // "Expand all" opens all nodes only if the tree then has fewer rows than
   // this. For a larger document it opens two levels, and the user opens
@@ -38,6 +39,7 @@
       <button onclick={() => copy('json')}>{copied === 'json' ? 'Copied' : 'Copy JSON'}</button>
     {/if}
     <button onclick={() => copy('line')}>{copied === 'line' ? 'Copied' : 'Copy line'}</button>
+    {#if onask}<button onclick={onask} title="Put this line in the chat. It goes out only when you send your question.">Ask about this line</button>{/if}
     {#if r.cut}<span class="warn">This line was longer than 1 MB. Bunting has only the first part of it.</span>{/if}
   </div>
   {#if value}

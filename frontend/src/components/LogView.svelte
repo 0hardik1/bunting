@@ -6,6 +6,7 @@
   import VirtualRows from './VirtualRows.svelte'
   import { api, errText, events } from '../lib/api'
   import { selectorString } from '../lib/format'
+  import { insights } from '../lib/insights.svelte'
   import { TreeState } from '../lib/jsontree.svelte'
   import { acquire, release, type LiveTable } from '../lib/livetable.svelte'
   import { LogFilter, compileFilter } from '../lib/logfilter'
@@ -609,6 +610,15 @@
     filter = text
   }
 
+  // Put one line in the chat. The user selected this line, so this works
+  // also when the AI must not read the logs of the cluster.
+  function ask(r: LogRecord) {
+    const from = r.pod || name
+    const lines = [`Log line of the pod ${ns}/${from}, container ${r.container}${previous ? ' (before its last restart)' : ''}`]
+    if (r.tsText) lines.push(`Time: ${r.tsText}`)
+    insights.ask(ctx, { label: `Log line of ${from}`, text: [...lines, r.text].join('\n') })
+  }
+
   // ---- The list ----
 
   // The height of one line of text: 12px with a line height of 1.55, and
@@ -832,7 +842,7 @@
                     >{:else if r.rest < 0}<span class="more">JSON, {sizeText(r.raw.length)}</span>{/if}{#if r.cut}<span class="more warn">cut at 1 MB</span>{/if}</span>
               {/if}
             </div>
-            {#if open}<LogDetail {r} tree={treeOf(r)} onfilter={filterBy} />{/if}
+            {#if open}<LogDetail {r} tree={treeOf(r)} onfilter={filterBy} onask={insights.aiOn(ctx) ? () => ask(r) : undefined} />{/if}
           </div>
         {/if}
       {/snippet}

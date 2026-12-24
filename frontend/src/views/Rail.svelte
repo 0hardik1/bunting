@@ -1,6 +1,7 @@
 <script lang="ts">
   import Flag from '../components/Flag.svelte'
   import Icon from '../components/Icon.svelte'
+  import { insights } from '../lib/insights.svelte'
   import { app } from '../lib/state.svelte'
 
   let { current }: { current: string } = $props()
@@ -13,6 +14,15 @@
     if (!r.includes(current)) r.unshift(current)
     return r
   })
+
+  function critical(name: string): number {
+    return app.settings.insights.enabled ? insights.critical(name) : 0
+  }
+
+  function label(name: string, i: number, n: number): string {
+    const count = n ? `, ${n} critical ${n === 1 ? 'finding' : 'findings'}` : ''
+    return `${app.displayName(name)}${count}${i < 9 ? `  ⌘${app.settings.recent.indexOf(name) + 1}` : ''}`
+  }
 
   function tone(name: string): string {
     const p = app.probes[name]
@@ -30,13 +40,15 @@
   <div class="sep"></div>
   <div class="flags">
     {#each items as name, i (name)}
+      {@const n = critical(name)}
       <button
         class="item {tone(name)}"
         class:active={name === current}
-        title="{app.displayName(name)}{i < 9 ? `  ⌘${app.settings.recent.indexOf(name) + 1}` : ''}"
+        title={label(name, i, n)}
         onclick={() => app.openContext(name)}>
         <Flag spec={app.flag(name)} size={30} production={app.isProduction(name)} />
         {#if app.connecting[name]}<span class="busy"></span>{/if}
+        {#if n}<span class="crit" aria-hidden="true">{n > 9 ? '9+' : n}</span>{/if}
       </button>
     {/each}
   </div>
@@ -117,18 +129,25 @@
     width: 40px;
     height: 40px;
     border-radius: 10px;
-    opacity: 0.72;
-    transition: opacity 120ms, transform 120ms var(--ease);
+    transition: transform 120ms var(--ease);
   }
-  .item:hover {
+  /* Only the flag is dim, so that the count of the critical findings has
+     its full contrast on each cluster. */
+  .item :global(.flag) {
+    opacity: 0.72;
+    transition: opacity 120ms;
+  }
+  .item:hover :global(.flag) {
     opacity: 1;
   }
-  .item.down {
+  .item.down :global(.flag) {
     opacity: 0.4;
   }
   .item.active {
-    opacity: 1;
     background: var(--hover-2);
+  }
+  .item.active :global(.flag) {
+    opacity: 1;
   }
   .item.active::before {
     content: '';
@@ -142,6 +161,26 @@
   }
   .item:active {
     transform: scale(0.94);
+  }
+  /* The ring has the color of the rail. It separates the count from the
+     flag, because a flag can have the same red. The text has the color of
+     the page: dark on the light red, and light on the dark red. */
+  .crit {
+    position: absolute;
+    top: 0;
+    right: 0;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--err);
+    box-shadow: 0 0 0 2px var(--flag-ring);
+    color: var(--bg);
+    font-size: 10.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 16px;
+    text-align: center;
   }
   .busy {
     position: absolute;

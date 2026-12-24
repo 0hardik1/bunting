@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { onDestroy, untrack } from 'svelte'
   import Icon from '../components/Icon.svelte'
+  import { api } from '../lib/api'
   import { bandGradient } from '../lib/flags'
+  import { insights } from '../lib/insights.svelte'
   import { app } from '../lib/state.svelte'
   import type { ClusterRoute } from '../lib/types'
   import Rail from './Rail.svelte'
@@ -9,6 +12,7 @@
   import DetailPage from './DetailPage.svelte'
   import HealthPage from './HealthPage.svelte'
   import CapacityPage from './CapacityPage.svelte'
+  import InsightsPage from './InsightsPage.svelte'
 
   let { route }: { route: ClusterRoute } = $props()
 
@@ -19,6 +23,26 @@
 
   $effect(() => {
     app.ensureConnected(route.ctx)
+  })
+
+  // The rail and the sidebar show the critical findings, so the reports
+  // arrive here and not only on the Insights page.
+  insights.init()
+  let ctx = $derived(route.ctx)
+  let insightsOn = $derived(app.settings.insights.enabled)
+  let connected = $derived(!!info)
+  $effect(() => {
+    if (!insightsOn || !connected) return
+    const name = ctx
+    untrack(() => insights.load(name))
+  })
+  // An auth plugin that can open a browser login runs only for the cluster
+  // that the user looks at. The loop must know which one that is.
+  $effect(() => {
+    if (insightsOn) api.insightsFocus(ctx).catch(() => {})
+  })
+  onDestroy(() => {
+    api.insightsFocus('').catch(() => {})
   })
 </script>
 
@@ -40,6 +64,8 @@
         {/key}
       {:else if route.page === 'capacity'}
         {#key route.ctx}<CapacityPage {route} />{/key}
+      {:else if route.page === 'insights' && insightsOn}
+        {#key route.ctx}<InsightsPage {route} {info} />{/key}
       {:else}
         {#key route.ctx}<HealthPage {route} {info} />{/key}
       {/if}

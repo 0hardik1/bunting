@@ -18,17 +18,23 @@ type App struct {
 	settings *settingsStore
 	envReady chan struct{}
 	seq      atomic.Uint64
+	insights *insightsEngine
+	aiOnce   sync.Once
+	aiState  *aiState // use ai()
+	notifier notifier
 	// onEmit replaces the Wails event bus in tests.
 	onEmit func(name string, data any)
 }
 
 func NewApp() *App {
-	return &App{
+	a := &App{
 		clusters: map[string]*Cluster{},
 		subs:     map[string]*subscription{},
 		settings: newSettingsStore(),
 		envReady: make(chan struct{}),
 	}
+	a.insights = newInsightsEngine(a, a.settings.insightsDir())
+	return a
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -37,9 +43,12 @@ func (a *App) startup(ctx context.Context) {
 		importLoginShellEnv()
 		close(a.envReady)
 	}()
+	a.insights.start()
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	a.insights.stop()
+	a.closeAI()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for id, s := range a.subs {

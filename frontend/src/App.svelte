@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { insights } from './lib/insights.svelte'
   import { app } from './lib/state.svelte'
   import Home from './views/Home.svelte'
   import ClusterView from './views/ClusterView.svelte'
@@ -9,6 +10,8 @@
 
   onMount(() => {
     app.init()
+    // A click on a notification must work on the start screen too.
+    insights.init()
   })
 
   $effect(() => {
