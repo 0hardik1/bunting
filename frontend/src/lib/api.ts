@@ -1,7 +1,11 @@
 // Thin typed wrappers around the Go methods that Wails binds to window.go.
 import type {
+  AIStatus,
+  ChatEvent,
+  ChatRequest,
   ClusterInfo,
   ContextList,
+  InsightsReport,
   LogEvent,
   LogRequest,
   LogSource,
@@ -55,6 +59,25 @@ export const api = {
   saveSettings: (s: Settings): Promise<void> => app().SaveSettings(s),
   stopAll: (ctx: string): Promise<void> => app().StopAll(ctx),
   activeStreams: (): Promise<number> => app().ActiveStreams(),
+  // Insights. The report also arrives as an event after each change.
+  getInsights: (ctx: string): Promise<InsightsReport> => app().GetInsights(ctx),
+  // Run the checks now. An empty pack means all packs.
+  runInsights: (ctx: string, pack = ''): Promise<void> => app().RunInsights(ctx, pack),
+  // days 0: accept the finding for good.
+  snoozeFinding: (ctx: string, id: string, days: number, reason: string): Promise<void> => app().SnoozeFinding(ctx, id, days, reason),
+  unsnoozeFinding: (ctx: string, id: string): Promise<void> => app().UnsnoozeFinding(ctx, id),
+  // The user looked at the page: the findings are not new at the next visit.
+  insightsSeen: (ctx: string): Promise<void> => app().InsightsSeen(ctx),
+  // The cluster that the user looks at now, or an empty text.
+  insightsFocus: (ctx: string): Promise<void> => app().InsightsFocus(ctx),
+  aiStatus: (refresh = false): Promise<AIStatus> => app().InsightsAIStatus(refresh),
+  // Ask macOS for the permission. False: the user or macOS said no.
+  requestNotifications: (): Promise<boolean> => app().RequestNotifications(),
+  chatSend: (req: ChatRequest): Promise<void> => app().ChatSend(req),
+  // Stop the answer. The conversation can continue.
+  chatStop: (id: string): Promise<void> => app().ChatStop(id),
+  // End the conversation and its process.
+  chatClose: (id: string): Promise<void> => app().ChatClose(id),
 }
 
 function norm(r: TableRequest): Required<TableRequest> {
@@ -75,6 +98,9 @@ function norm(r: TableRequest): Required<TableRequest> {
 const subHandlers = new Map<string, (e: SubEvent) => void>()
 const logHandlers = new Map<string, (e: LogEvent) => void>()
 const probeHandlers = new Set<(p: ProbeResult) => void>()
+const insightsHandlers = new Set<(r: InsightsReport) => void>()
+const chatHandlers = new Set<(e: ChatEvent) => void>()
+const openInsightsHandlers = new Set<(ctx: string) => void>()
 // Events can arrive before the caller registers its handler (the Go side
 // starts to stream before the call returns). Keep them until then.
 const early = new Map<string, any[]>()
@@ -94,6 +120,10 @@ export function wireEvents() {
   on('sub', (e: SubEvent) => deliver(subHandlers, e))
   on('logs', (e: LogEvent) => deliver(logHandlers, e))
   on('probe', (p: ProbeResult) => probeHandlers.forEach((h) => h(p)))
+  on('insights', (r: InsightsReport) => insightsHandlers.forEach((h) => h(r)))
+  on('chat', (e: ChatEvent) => chatHandlers.forEach((h) => h(e)))
+  // The user clicked a notification.
+  on('open-insights', (ctx: string) => openInsightsHandlers.forEach((h) => h(ctx)))
 }
 
 function register<T>(map: Map<string, (e: T) => void>, id: string, h: (e: T) => void) {
@@ -122,6 +152,18 @@ export const events = {
   onProbe(h: (p: ProbeResult) => void) {
     probeHandlers.add(h)
     return () => probeHandlers.delete(h)
+  },
+  onInsights(h: (r: InsightsReport) => void) {
+    insightsHandlers.add(h)
+    return () => insightsHandlers.delete(h)
+  },
+  onChat(h: (e: ChatEvent) => void) {
+    chatHandlers.add(h)
+    return () => chatHandlers.delete(h)
+  },
+  onOpenInsights(h: (ctx: string) => void) {
+    openInsightsHandlers.add(h)
+    return () => openInsightsHandlers.delete(h)
   },
 }
 

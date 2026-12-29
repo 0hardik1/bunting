@@ -215,6 +215,211 @@ export interface Settings {
   collapsed: Record<string, boolean>
   // Show the short explanation of a kind above its list.
   kindNotes: boolean
+  insights: InsightsSettings
+}
+
+// ---- Insights (see insights_types.go and settings.go) ----
+export type Pack = 'ops' | 'apps' | 'security' | 'capacity' | 'upgrade'
+export type Severity = 'critical' | 'warning' | 'info'
+
+export interface PackSettings {
+  enabled: boolean
+  intervalMin: number
+  // Empty: the model of InsightsSettings.
+  model: string
+  instructions: string
+}
+
+export interface ClusterInsights {
+  ai: boolean
+  // The AI can get the logs of pods: in the chat, and in the findings of the
+  // Apps pack.
+  logs: boolean
+  // The namespaces whose app logs Bunting reads on this Mac.
+  watch?: string[]
+  // Changes for this cluster. A field that is not there keeps the default.
+  packs?: Partial<Record<Pack, Partial<PackSettings>>>
+}
+
+export interface InsightsSettings {
+  enabled: boolean
+  auth: 'login' | 'apiKey'
+  model: string
+  chatModel: string
+  // Percent of a plan limit. 0: the loop never pauses.
+  pauseAt: number
+  notify: boolean
+  ignoredNamespaces: string[]
+  packs: Record<Pack, PackSettings>
+  clusters: Record<string, ClusterInsights>
+}
+
+export interface ObjectRef {
+  key: string
+  kind: string
+  namespace?: string
+  name: string
+  note?: string
+}
+
+// A text that the user can copy. Bunting never runs it.
+export interface Fix {
+  label: string
+  lang: 'sh' | 'yaml'
+  text: string
+  // The command or the YAML changes the cluster.
+  changes?: boolean
+  note?: string
+}
+
+export interface Snooze {
+  // Empty: the user accepted the risk.
+  until?: string
+  reason?: string
+  severity: Severity
+  at: string
+}
+
+export interface Finding {
+  id: string
+  check: string
+  pack: Pack
+  severity: Severity
+  title: string
+  detail: string
+  namespace?: string
+  // The first 50 objects. count is the number of all objects.
+  objects: ObjectRef[] | null
+  count: number
+  evidence?: string[]
+  fixes?: Fix[]
+  firstSeen?: string
+  lastSeen?: string
+  resolvedAt?: string
+  // The finding appeared after the user last looked at the page.
+  new?: boolean
+  snooze?: Snooze
+}
+
+export interface AnalysisGroup {
+  title: string
+  cause: string
+  confidence: 'confirmed' | 'likely' | 'possible'
+  steps: string[] | null
+  // IDs of findings.
+  findings: string[] | null
+}
+
+export interface Analysis {
+  headline: string
+  summary: string
+  groups: AnalysisGroup[] | null
+  model: string
+  at: string
+}
+
+export interface PackReport {
+  pack: Pack
+  enabled: boolean
+  intervalMin: number
+  model: string
+  lastRun?: string
+  nextRun?: string
+  // The number of checks that ran.
+  checks: number
+  skipped?: { check: string; title: string; reason: string }[]
+  error?: string
+  analysis?: Analysis
+  // The findings changed after the analysis.
+  stale?: boolean
+  // The pack is on, but the user must select what it looks at. enabled is
+  // false then.
+  setup?: boolean
+  aiRunning?: boolean
+  aiError?: string
+}
+
+// CPU is in cores and memory in bytes.
+export interface ClusterStats {
+  version: string
+  nodes: number
+  nodesReady: number
+  namespaces: number
+  pods: number
+  podsReady: number
+  workloads: number
+  workloadsReady: number
+  cpuAllocatable: number
+  cpuRequests: number
+  cpuUsage: number
+  memAllocatable: number
+  memRequests: number
+  memUsage: number
+  metricsAvailable: boolean
+}
+
+// The use of the plan limits, from 0 to 1.
+export interface AIUsage {
+  known: boolean
+  fiveHour: number
+  fiveHourReset?: string
+  week: number
+  weekReset?: string
+  at?: string
+}
+
+export interface InsightsReport {
+  context: string
+  running: boolean
+  packs: PackReport[]
+  // The active, the snoozed and the resolved findings.
+  findings: Finding[]
+  stats?: ClusterStats
+  // Why the loop does not run.
+  paused?: string
+  ai: boolean
+  // Why the loop does not call the AI now.
+  aiPaused?: string
+  usage: AIUsage
+}
+
+export interface AIStatus {
+  available: boolean
+  path: string
+  version: string
+  signedIn: boolean
+  plan: string
+  hasApiKey: boolean
+  error?: string
+}
+
+export interface ChatAttachment {
+  label: string
+  text: string
+}
+
+export interface ChatMessage {
+  role: 'user' | 'assistant'
+  text: string
+  attachments?: ChatAttachment[]
+}
+
+export interface ChatRequest {
+  context: string
+  id: string
+  text: string
+  attachments: ChatAttachment[]
+  history: ChatMessage[]
+  model: string
+}
+
+export interface ChatEvent {
+  id: string
+  type: 'text' | 'tool' | 'done' | 'error'
+  text?: string
+  tool?: string
+  detail?: string
+  model?: string
 }
 
 export interface Amount {
@@ -260,7 +465,7 @@ export interface SearchItem {
   name: string
 }
 
-export type Page = 'health' | 'capacity' | 'list' | 'detail'
+export type Page = 'health' | 'insights' | 'capacity' | 'list' | 'detail'
 
 export interface ClusterRoute {
   view: 'cluster'

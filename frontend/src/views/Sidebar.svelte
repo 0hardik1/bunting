@@ -2,6 +2,7 @@
   import Flag from '../components/Flag.svelte'
   import Icon from '../components/Icon.svelte'
   import ContextSwitcher from '../components/ContextSwitcher.svelte'
+  import { insights } from '../lib/insights.svelte'
   import { app } from '../lib/state.svelte'
   import type { ClusterInfo, ClusterRoute, Kind } from '../lib/types'
 
@@ -45,6 +46,9 @@
   function activeKey(): string | undefined {
     return route.page === 'list' || route.page === 'detail' ? route.key : undefined
   }
+
+  let insightsOn = $derived(app.settings.insights.enabled)
+  let critical = $derived(insightsOn ? insights.critical(route.ctx) : 0)
 
   // Resize the sidebar by dragging its edge.
   let dragging = $state(false)
@@ -103,9 +107,17 @@
       </button>
       {#if !isCollapsed('Overview')}
         <div class="items">
+          {#if insightsOn}
+            <button
+              class="item with-count"
+              class:active={route.page === 'insights'}
+              title={critical ? `${critical} critical ${critical === 1 ? 'finding' : 'findings'}` : ''}
+              onclick={() => app.navigate({ view: 'cluster', ctx: route.ctx, page: 'insights' })}
+              ><span>Insights</span>{#if critical}<span class="crit">{critical}</span>{/if}</button>
+          {/if}
           <button
             class="item"
-            class:active={route.page === 'health'}
+            class:active={route.page === 'health' || (route.page === 'insights' && !insightsOn)}
             onclick={() => app.navigate({ view: 'cluster', ctx: route.ctx, page: 'health' })}>Health</button>
           <button
             class="item"
@@ -319,6 +331,22 @@
   .item:hover {
     background: var(--hover);
     opacity: 1;
+  }
+  .item.with-count {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .crit {
+    padding: 0 6px;
+    border-radius: 9px;
+    background: var(--err-bg);
+    color: var(--err);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 17px;
   }
   .item.active {
     background: var(--surface-2);

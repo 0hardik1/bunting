@@ -27,6 +27,23 @@ const DEFAULT_SETTINGS: Settings = {
   sidebarWidth: 232,
   collapsed: {},
   kindNotes: true,
+  insights: {
+    enabled: true,
+    auth: 'login',
+    model: 'sonnet',
+    chatModel: 'sonnet',
+    pauseAt: 80,
+    notify: false,
+    ignoredNamespaces: ['kube-system', 'kube-public', 'kube-node-lease'],
+    packs: {
+      ops: { enabled: true, intervalMin: 5, model: '', instructions: '' },
+      apps: { enabled: true, intervalMin: 5, model: '', instructions: '' },
+      security: { enabled: true, intervalMin: 60, model: '', instructions: '' },
+      capacity: { enabled: true, intervalMin: 30, model: '', instructions: '' },
+      upgrade: { enabled: true, intervalMin: 360, model: '', instructions: '' },
+    },
+    clusters: {},
+  },
 }
 
 export type Probe = ProbeResult | 'checking'

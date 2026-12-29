@@ -579,7 +579,7 @@ func (a *App) StopLogs(id string) { a.Unsubscribe(id) }
 func (a *App) SaveText(defaultName, content string) (string, error) {
 	path, err := wruntime.SaveFileDialog(a.ctx, wruntime.SaveDialogOptions{
 		DefaultFilename: defaultName,
-		Title:           "Save logs",
+		Title:           "Save",
 	})
 	if err != nil || path == "" {
 		return "", err

@@ -1,12 +1,14 @@
 <script lang="ts">
   import Flag from './Flag.svelte'
   import Icon from './Icon.svelte'
+  import InsightsSettings from './insights/InsightsSettings.svelte'
   import { app } from '../lib/state.svelte'
 
   const sections = [
     { id: 'general', label: 'General', icon: 'gear' },
     { id: 'kubeconfig', label: 'Kubeconfig', icon: 'file' },
     { id: 'contexts', label: 'Contexts', icon: 'flag' },
+    { id: 'insights', label: 'Insights', icon: 'bulb' },
     { id: 'logs', label: 'Logs', icon: 'logs' },
     { id: 'shortcuts', label: 'Shortcuts', icon: 'keyboard' },
   ]
@@ -128,6 +130,8 @@
             </div>
           {/each}
         </div>
+      {:else if app.settingsSection === 'insights'}
+        <InsightsSettings />
       {:else if app.settingsSection === 'logs'}
         <div class="opt">
           <div><strong>Lines to load</strong><p>How many lines from the end Bunting loads first.</p></div>
@@ -184,8 +188,8 @@
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
-    width: min(820px, calc(100vw - 40px));
-    height: min(560px, calc(100vh - 60px));
+    width: min(860px, calc(100vw - 40px));
+    height: min(640px, calc(100vh - 60px));
     display: flex;
     flex-direction: column;
     background: var(--surface);
@@ -240,6 +244,9 @@
   }
   .content {
     overflow-y: auto;
+    /* A long section has a scroll bar. Without its space, a switch at the
+       top moves when the section becomes short. */
+    scrollbar-gutter: stable;
     padding: 16px 22px 24px;
   }
   .opt {

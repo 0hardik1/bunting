@@ -16,7 +16,7 @@ I made Bunting for myself. I work with many clusters, and I wanted a quick way t
 
 Bunting shows its interface in the WebKit web view of macOS (through [Wails](https://wails.io)). It does not include a browser engine, so it starts fast and uses little memory.
 
-Bunting is **read-only**. It lists, watches and reads objects and logs. It does not create, change or delete anything in your clusters, and it does not write to your kubeconfig files.
+Bunting is **read-only**. It lists, watches and reads objects and logs. It does not create, change or delete anything in your clusters, and it does not write to your kubeconfig files. This is also true for the optional AI.
 
 ## Install
 
@@ -77,6 +77,36 @@ You do this only one time. Updates that you download later need the same step.
 ![The Pods list for all namespaces, with a short explanation of what a pod is.](docs/screenshots/pods.png)
 
 *Each list starts with a short explanation of its kind. You can turn the explanations off in Settings. A pod that crashes shows in red. A finished pod shows in gray.*
+
+### Insights
+
+- The Insights page of a cluster shows what needs your attention. Bunting runs checks in a loop and keeps a list of findings, the most important first. Each finding shows the objects, the evidence, and a command or YAML that you can copy. Bunting never runs it.
+- There are five packs of checks. You can turn each one on or off, and set how often it runs, for all clusters or for one cluster:
+  - **Ops**: crashes, containers that run out of memory, images that cannot be pulled, pending pods and volumes, failed jobs, nodes, services with no endpoints, webhooks that are down, and certificates that expire.
+  - **Apps**: the logs of the apps in the namespaces that you select. Bunting shows crashes in the code, errors that come again and again, connections that fail, and requests that end with a server error. With no namespace selected, it reads no logs.
+  - **Security**: privileged pods, access to the host, cluster-admin bindings, credentials in environment variables, and namespaces with no network policy.
+  - **Capacity**: full nodes, containers near their memory limit, missing requests and limits, and requests that are much larger than the usage.
+  - **Upgrade**: removed APIs that are still in use, version skew, the end of support, and disruption budgets that block a drain.
+- Snooze a finding for some days, or accept the risk with a reason. It comes back if it gets worse.
+- The rail shows the number of critical findings of each cluster that is connected. A macOS notification can tell you about new ones.
+- Export the findings to Markdown, for example for a handoff.
+
+![The Insights page. It shows seven critical findings, the state of the nodes, pods and workloads, a summary of the AI for each pack, and the list of findings. The chat on the right explains why a Deployment crashes.](docs/screenshots/insights.png)
+
+*The Insights page of a test cluster, with the AI on. The chat reads the cluster and cannot change it.*
+
+The checks are plain code. They work with no AI, and nothing leaves your Mac. Bunting keeps the findings in its folder in `~/Library/Application Support`, so that it can tell you what is new. This includes short samples of log lines, with the credentials hidden.
+
+#### AI (optional, off by default)
+
+If you have [Claude Code](https://code.claude.com), Bunting can use it to explain the findings and to answer questions. You turn this on for each cluster.
+
+- After the checks, the AI groups the findings by their probable cause and writes the next steps. Bunting calls it only when the findings changed.
+- In the chat, ask about the cluster, an object, a finding or a log line. The AI gets no shell and no `kubectl`. It gets a few tools of Bunting that only read, and only from that cluster.
+- Select the model for each pack and for the chat, and add your own instructions, for example "New nodes are normal here, we use Karpenter".
+- Bunting starts the `claude` command that is on your Mac, with your own sign-in. The calls count against the limits of your plan. The loop stops when a part of the limit is used (80% by default). As an alternative, Bunting can use the `ANTHROPIC_API_KEY` variable of your login shell.
+
+**What goes to Anthropic, when you turn the AI on for a cluster:** names, status, events and the configuration of objects. Bunting hides the values of Secrets, ConfigMaps and environment variables, and it hides texts that look like credentials. This is a filter and not a guarantee: a credential in an unusual place can pass it. The AI gets logs, and the findings of the Apps pack, only if you allow this too.
 
 ### Object pages
 

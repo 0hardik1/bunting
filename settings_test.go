@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -78,5 +79,39 @@ func TestNormalizeLogFormat(t *testing.T) {
 		if got := normalize(Settings{LogFormat: in}).LogFormat; got != want {
 			t.Errorf("LogFormat %q becomes %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A settings file from before the Insights page gets the defaults, and the
+// AI is off for each cluster.
+func TestInsightsDefaults(t *testing.T) {
+	s := defaultSettings()
+	if err := json.Unmarshal([]byte(`{"theme":"dark"}`), &s); err != nil {
+		t.Fatal(err)
+	}
+	in := normalize(s).Insights
+	if !in.Enabled || in.Auth != "login" || in.PauseAt != 80 || len(in.Packs) != len(packOrder) {
+		t.Fatalf("unexpected defaults: %+v", in)
+	}
+	if in.Clusters["any"].AI || in.Clusters["any"].Logs {
+		t.Error("the AI must be off until the user turns it on")
+	}
+}
+
+func TestInsightsPackOverride(t *testing.T) {
+	in := defaultInsights()
+	off, every, model := false, 0, "opus"
+	in.Clusters["prod"] = ClusterInsights{Packs: map[string]PackOverride{
+		packOps:      {IntervalMin: &every, Model: &model},
+		packSecurity: {Enabled: &off},
+	}}
+	if p := in.pack("prod", packOps); p.IntervalMin != minPackInterval || p.Model != "opus" || !p.Enabled {
+		t.Errorf("ops of prod: %+v", p)
+	}
+	if in.pack("prod", packSecurity).Enabled {
+		t.Error("the override must turn the pack off")
+	}
+	if p := in.pack("dev", packOps); p.IntervalMin != 5 || p.Model != defaultAIModel {
+		t.Errorf("ops of dev: %+v", p)
 	}
 }

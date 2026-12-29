@@ -36,6 +36,143 @@ type Settings struct {
 	Collapsed       map[string]bool         `json:"collapsed"`
 	// Show the short explanation of a kind above its list.
 	KindNotes bool `json:"kindNotes"`
+	// The Insights page: the checks, the loop and the AI.
+	Insights InsightsSettings `json:"insights"`
+}
+
+// InsightsSettings configures the Insights page. Packs has the defaults for
+// all clusters, and Clusters has the changes for one cluster.
+type InsightsSettings struct {
+	Enabled bool `json:"enabled"`
+	// Auth is "login" (the sign-in of the claude CLI) or "apiKey" (the
+	// ANTHROPIC_API_KEY variable of the login shell).
+	Auth string `json:"auth"`
+	// Model is for the loop and ChatModel is for the chat: an alias such as
+	// "sonnet", or a full model name.
+	Model     string `json:"model"`
+	ChatModel string `json:"chatModel"`
+	// PauseAt: the loop does not call the AI when this part of a plan limit
+	// is used, in percent. 0 turns the rule off.
+	PauseAt int `json:"pauseAt"`
+	// Notify shows a macOS notification for a new critical finding.
+	Notify            bool                       `json:"notify"`
+	IgnoredNamespaces []string                   `json:"ignoredNamespaces"`
+	Packs             map[string]PackSettings    `json:"packs"`
+	Clusters          map[string]ClusterInsights `json:"clusters"`
+}
+
+// PackSettings configures one pack. An empty Model means the model of
+// InsightsSettings.
+type PackSettings struct {
+	Enabled      bool   `json:"enabled"`
+	IntervalMin  int    `json:"intervalMin"`
+	Model        string `json:"model"`
+	Instructions string `json:"instructions"`
+}
+
+// ClusterInsights has the settings of one cluster. The AI is off until the
+// user turns it on for the cluster, because it sends data to Anthropic.
+type ClusterInsights struct {
+	AI bool `json:"ai"`
+	// Logs: the AI can get the logs of pods. The chat then has a tool for
+	// them, and the loop also explains the findings of the Apps pack.
+	Logs bool `json:"logs"`
+	// Watch has the namespaces of the apps that matter most. The Apps pack
+	// reads their logs on this Mac, also when the AI is off.
+	Watch []string                `json:"watch,omitempty"`
+	Packs map[string]PackOverride `json:"packs,omitempty"`
+}
+
+// PackOverride changes some settings of a pack for one cluster. A nil field
+// keeps the default.
+type PackOverride struct {
+	Enabled      *bool   `json:"enabled,omitempty"`
+	IntervalMin  *int    `json:"intervalMin,omitempty"`
+	Model        *string `json:"model,omitempty"`
+	Instructions *string `json:"instructions,omitempty"`
+}
+
+const (
+	minPackInterval = 1
+	maxPackInterval = 7 * 24 * 60
+	defaultAIModel  = "sonnet"
+)
+
+func defaultInsights() InsightsSettings {
+	return InsightsSettings{
+		Enabled:           true,
+		Auth:              "login",
+		Model:             defaultAIModel,
+		ChatModel:         defaultAIModel,
+		PauseAt:           80,
+		IgnoredNamespaces: []string{"kube-system", "kube-public", "kube-node-lease"},
+		Packs: map[string]PackSettings{
+			packOps:      {Enabled: true, IntervalMin: 5},
+			packApps:     {Enabled: true, IntervalMin: 5},
+			packSecurity: {Enabled: true, IntervalMin: 60},
+			packCapacity: {Enabled: true, IntervalMin: 30},
+			packUpgrade:  {Enabled: true, IntervalMin: 360},
+		},
+		Clusters: map[string]ClusterInsights{},
+	}
+}
+
+// pack returns the settings of a pack for one cluster. Model is never empty.
+func (s InsightsSettings) pack(ctxName, pack string) PackSettings {
+	p := s.Packs[pack]
+	if o, ok := s.Clusters[ctxName].Packs[pack]; ok {
+		if o.Enabled != nil {
+			p.Enabled = *o.Enabled
+		}
+		if o.IntervalMin != nil {
+			p.IntervalMin = *o.IntervalMin
+		}
+		if o.Model != nil {
+			p.Model = *o.Model
+		}
+		if o.Instructions != nil {
+			p.Instructions = *o.Instructions
+		}
+	}
+	p.IntervalMin = min(max(p.IntervalMin, minPackInterval), maxPackInterval)
+	if p.Model == "" {
+		p.Model = s.Model
+	}
+	if p.Model == "" {
+		p.Model = defaultAIModel
+	}
+	return p
+}
+
+func normalizeInsights(s InsightsSettings) InsightsSettings {
+	d := defaultInsights()
+	if s.Auth != "login" && s.Auth != "apiKey" {
+		s.Auth = d.Auth
+	}
+	if s.Model == "" {
+		s.Model = d.Model
+	}
+	if s.ChatModel == "" {
+		s.ChatModel = d.ChatModel
+	}
+	s.PauseAt = min(max(s.PauseAt, 0), 100)
+	if s.IgnoredNamespaces == nil {
+		s.IgnoredNamespaces = d.IgnoredNamespaces
+	}
+	if s.Clusters == nil {
+		s.Clusters = map[string]ClusterInsights{}
+	}
+	packs := map[string]PackSettings{}
+	for _, name := range packOrder {
+		p, ok := s.Packs[name]
+		if !ok || p.IntervalMin <= 0 {
+			p = d.Packs[name]
+		}
+		p.IntervalMin = min(p.IntervalMin, maxPackInterval)
+		packs[name] = p
+	}
+	s.Packs = packs
+	return s
 }
 
 func defaultSettings() Settings {
@@ -52,6 +189,7 @@ func defaultSettings() Settings {
 		SidebarWidth:  232,
 		Collapsed:     map[string]bool{},
 		KindNotes:     true,
+		Insights:      defaultInsights(),
 	}
 }
 
@@ -112,6 +250,7 @@ func normalize(s Settings) Settings {
 	if s.SidebarWidth < 180 || s.SidebarWidth > 420 {
 		s.SidebarWidth = d.SidebarWidth
 	}
+	s.Insights = normalizeInsights(s.Insights)
 	return s
 }
 
@@ -146,4 +285,9 @@ func (st *settingsStore) Set(s Settings) error {
 func (a *App) GetSettings() Settings { return a.settings.Get() }
 
 // SaveSettings stores the settings.
-func (a *App) SaveSettings(s Settings) error { return a.settings.Set(s) }
+func (a *App) SaveSettings(s Settings) error {
+	err := a.settings.Set(s)
+	a.aiSettingsChanged()
+	a.insights.settingsChanged()
+	return err
+}

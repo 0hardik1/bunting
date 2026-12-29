@@ -7,6 +7,7 @@
   import { acquire, release, type LiveTable } from '../lib/livetable.svelte'
   import { age } from '../lib/format'
   import { copyText } from '../lib/api'
+  import { insights } from '../lib/insights.svelte'
   import { LOG_WORKLOADS } from '../lib/logsources'
   import { app } from '../lib/state.svelte'
   import type { ClusterInfo, ClusterRoute } from '../lib/types'
@@ -91,6 +92,17 @@
     copied = true
     setTimeout(() => (copied = false), 1200)
   }
+
+  // Open the chat with a reference to this object. The AI reads the object
+  // itself: its YAML can have values that must not leave this Mac.
+  function ask() {
+    if (!kind) return
+    const lines = [`Kind: ${kind.kind} (${kind.key})`]
+    if (route.ns) lines.push(`Namespace: ${route.ns}`)
+    lines.push(`Name: ${route.name}`)
+    if (status) lines.push(`Status: ${status.text}`)
+    insights.ask(route.ctx, { label: `${kind.kind} ${route.name}`, text: lines.join('\n') })
+  }
 </script>
 
 <div class="page">
@@ -111,6 +123,17 @@
       {#if status}<span class="badge {status.tone}">{status.text}</span>{/if}
       {#if row?.created}<span class="age" title={row.created}>{age(row.created, app.now)} old</span>{/if}
       <span class="kindtag mono">{kind?.kind}</span>
+      {#if row && kind?.key === 'namespaces' && app.settings.insights.enabled && route.name}
+        {@const on = insights.watched(route.ctx).includes(route.name)}
+        <button
+          class="btn ghost ask"
+          aria-pressed={on}
+          title={on ? 'Insights checks the logs of the apps in this namespace. Click to stop.' : 'Let Insights check the logs of the apps in this namespace'}
+          onclick={() => insights.toggleWatch(route.ctx, route.name!)}><Icon name={on ? 'check' : 'bulb'} size={14} />{on ? 'App logs watched' : 'Watch app logs'}</button>
+      {/if}
+      {#if row && insights.aiOn(route.ctx)}
+        <button class="btn ghost ask" title="Ask the AI about this object" onclick={ask}><Icon name="chat" size={14} />Ask</button>
+      {/if}
     </div>
     <nav class="tabs" aria-label="Views">
       {#each tabs as t (t.id)}
@@ -221,6 +244,10 @@
     margin-left: auto;
     color: var(--text-3);
     font-size: 11px;
+  }
+  .ask {
+    flex: none;
+    padding: 0 9px;
   }
   .tabs {
     display: flex;

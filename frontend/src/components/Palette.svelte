@@ -17,6 +17,7 @@
   import Flag from './Flag.svelte'
   import Icon from './Icon.svelte'
   import { api } from '../lib/api'
+  import { insights } from '../lib/insights.svelte'
   import { app } from '../lib/state.svelte'
   import type { Kind } from '../lib/types'
 
@@ -107,6 +108,41 @@
     return Math.max(score(k.label, t), score(k.resource, t) - 5)
   }
 
+  function insightActions(ctx: string): Item[] {
+    if (!app.settings.insights.enabled) return []
+    const go = () => app.navigate({ view: 'cluster', ctx, page: 'insights' })
+    const a: Item[] = [
+      { type: 'action', id: 'a:insights', label: 'Go to insights', icon: 'bulb', run: go, score: 0 },
+      {
+        type: 'action',
+        id: 'a:checks',
+        label: 'Run the checks now',
+        icon: 'refresh',
+        // The result is on the Insights page.
+        run: () => {
+          api.runInsights(ctx).catch(() => {})
+          go()
+        },
+        score: 0,
+      },
+    ]
+    if (insights.aiOn(ctx)) {
+      a.push({
+        type: 'action',
+        id: 'a:ask',
+        label: 'Ask about this cluster',
+        icon: 'chat',
+        run: () => {
+          insights.chatOpen = true
+          go()
+          insights.chatFocus++
+        },
+        score: 0,
+      })
+    }
+    return a
+  }
+
   const actions = (): Item[] => {
     const a: Item[] = [
       { type: 'action', id: 'a:home', label: 'Show all contexts', hint: '⌘0', icon: 'grid', run: () => app.goHome(), score: 0 },
@@ -126,6 +162,7 @@
     ]
     if (ctx) {
       a.unshift(
+        ...insightActions(ctx),
         { type: 'action', id: 'a:health', label: 'Go to health', icon: 'pulse', run: () => app.navigate({ view: 'cluster', ctx, page: 'health' }), score: 0 },
         { type: 'action', id: 'a:capacity', label: 'Go to capacity', icon: 'gauge', run: () => app.navigate({ view: 'cluster', ctx, page: 'capacity' }), score: 0 },
         { type: 'action', id: 'a:reconnect', label: `Reconnect to ${app.displayName(ctx)}`, hint: 'reads API resources again', icon: 'refresh', run: () => app.reconnect(ctx), score: 0 },
@@ -172,7 +209,7 @@
     const acts = actions()
       .map((a) => ({ ...a, score: t ? score((a as any).label, t) : 1 }))
       .filter((a) => a.score > 0)
-      .slice(0, t ? 4 : 8)
+      .slice(0, t ? 4 : 10)
 
     const out: { title: string; items: Item[] }[] = []
     if (!t) {
